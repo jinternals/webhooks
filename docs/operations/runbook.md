@@ -69,9 +69,9 @@ a signal to scale handlers or instances.
 
 | Symptom | Likely cause | Response |
 | --- | --- | --- |
-| `400 reason=signature` spike | wrong/rotated secret on sender; tampering | confirm the sender's secret; check rotation state; both sides should list the other's secret during a roll |
-| `400 reason=timestamp` spike | clock skew; replayed captures | check NTP on receivers; widen `replay-tolerance` only if justified; investigate replays |
-| `400 reason=missing-headers` | sender not sending the signing headers | fix the sender; confirm no proxy strips `webhook-*` headers |
+| `400` spike, `detail` `No matching signature found` (metric `reason=signature`) | wrong/rotated secret on sender; tampering | confirm the sender's secret; check rotation state; both sides should list the other's secret during a roll |
+| `400` spike, `detail` `Message timestamp too old`/`too new` (metric `reason=timestamp`) | clock skew; replayed captures | check NTP on receivers; widen `replay-tolerance` only if justified; investigate replays |
+| `400`, `detail` `Missing required headers` (metric `reason=missing-headers`) | sender not sending the signing headers | fix the sender; confirm no proxy strips `webhook-*` headers |
 | `413` spike | payloads exceed `max-body-size` | raise the limit *deliberately*, or fix the sender's payload size |
 | `500 endpoint not configured` | a path is served but not in `endpoints` | add the endpoint; `validate-secrets-on-startup` catches secret gaps at boot |
 | `500` from handlers (sync) | handler bug / downstream outage | fix the handler; the sender's retry covers the gap meanwhile |

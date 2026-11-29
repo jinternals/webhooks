@@ -25,21 +25,23 @@ with no extra flag.
 ```mermaid
 flowchart TD
     In["POST with webhook-id / -timestamp / -signature"] --> S{"secret configured<br/>for endpoint?"}
-    S -- no --> R2["400 — reason: no-secret"]
+    S -- no --> R2["400 (metric reason=no-secret)"]
     S -- yes --> H{"all three<br/>headers present?"}
-    H -- no --> R1["400 — reason: missing-headers"]
+    H -- no --> R1["400 (metric reason=missing-headers)"]
     H -- yes --> T{"replay window<br/>enabled?"}
-    T -- "yes & stale" --> R3["400 — reason: timestamp"]
+    T -- "yes & stale" --> R3["400 (metric reason=timestamp)"]
     T -- "no / fresh" --> V{"v1 HMAC or v2a Ed25519<br/>matches any secret?"}
-    V -- no --> R4["400 — reason: signature"]
+    V -- no --> R4["400 (metric reason=signature)"]
     V -- yes --> OK["verified → continue pipeline"]
 ```
 
 **Text summary.** Verification checks, in order: at least one secret/key exists for the matched endpoint; all
 three signing headers are present; (if the replay window is enabled) the timestamp is fresh; and the
 signature (`v1` HMAC or `v2a` Ed25519) matches the primary secret or any rotation secret. The first failure
-returns `400` with a low-cardinality `reason` tag (`no-secret`, `missing-headers`, `timestamp`, `signature`,
-`other`) used by the metrics. See [Observability → metrics](./observability.md#opt-in-metrics).
+returns a `400` `ProblemDetail` (`type: urn:webhooks:verification-failed`) whose `detail` names the cause (e.g.
+`No matching signature found`), and records it on the `webhook.verification.failed` metric as a
+low-cardinality `reason` tag (`no-secret`, `missing-headers`, `timestamp`, `signature`, `other`). The `reason`
+is a metric tag, not a response field. See [Observability → metrics](./observability.md#opt-in-metrics).
 
 ### Why verification is first
 
@@ -237,7 +239,7 @@ far from the server clock.
 flowchart LR
     Req["signed request<br/>webhook-timestamp = T"] --> C{"|now − T| ≤<br/>replay-tolerance?"}
     C -- yes --> Accept["accept"]
-    C -- no --> Reject["400 — reason: timestamp"]
+    C -- no --> Reject["400 (metric reason=timestamp)"]
 ```
 
 **Text summary.** When enabled, a request is accepted only if its timestamp is within `replay-tolerance`
