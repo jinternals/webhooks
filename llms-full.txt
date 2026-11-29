@@ -1,0 +1,3139 @@
+# Webhooks Toolkit for Spring Boot — full documentation
+
+> All user-facing documentation for the Standard Webhooks toolkit for Spring Boot (`io.github.jinternals:webhooks-*`), concatenated for AI assistants. Index: https://raw.githubusercontent.com/jinternals/webhooks/main/llms.txt
+
+<!-- GENERATED FILE — do not edit. Regenerate with: python3 scripts/generate_llms_full.py -->
+
+---
+
+<!-- source: docs/README.md | https://github.com/jinternals/webhooks/blob/main/docs/README.md -->
+
+# Webhooks Toolkit — Documentation
+
+A [Standard Webhooks](https://www.standardwebhooks.com/)-compliant toolkit for **sending** and
+**receiving** webhooks in Spring Boot, delivered as two drop-in auto-configuration libraries with a
+deliberate **no-storage** design.
+
+This is the full documentation set. New here? Start with **[Getting started](https://github.com/jinternals/webhooks/blob/main/docs/getting-started.md)** — a
+signed webhook end-to-end in a few minutes — then read the guide for the side you care about.
+
+---
+
+## Documentation map
+
+```mermaid
+flowchart TD
+    Start["Getting started"] --> Arch["Architecture"]
+    Arch --> CG["Consumer guide"]
+    Arch --> PG["Producer guide"]
+    CG --> Sec["Verification & security"]
+    PG --> Sec
+    CG --> Rel["Reliability"]
+    PG --> Rel
+    CG --> Obs["Observability"]
+    PG --> Obs
+    Sec --> Ref["Reference: config / beans / annotations"]
+    Rel --> Ref
+    Obs --> Ref
+    Ref --> Ops["Operations: runbook / FAQ"]
+```
+
+**Text summary.** Getting started → Architecture gives the mental model. From there, the Consumer and
+Producer guides cover each side; Verification & security, Reliability, and Observability are cross-cutting
+concerns both sides share; the Reference section is the lookup material (every config key, every
+replaceable bean, every annotation); Operations covers running it in production.
+
+---
+
+## Contents
+
+### Start here
+- **[Getting started](https://github.com/jinternals/webhooks/blob/main/docs/getting-started.md)** — receive and send your first signed webhook.
+- **[Architecture](https://github.com/jinternals/webhooks/blob/main/docs/architecture.md)** — the two libraries, the wire format, and the no-storage design, with diagrams.
+
+### Guides (by topic)
+- **[Consumer guide](https://github.com/jinternals/webhooks/blob/main/docs/guides/consumer.md)** — the receive pipeline: endpoints, `@WebhookType` events, `@WebhookHandler`, Bean Validation, unknown-type policy.
+- **[Producer guide](https://github.com/jinternals/webhooks/blob/main/docs/guides/producer.md)** — the send pipeline: `@WebhookClient`, named destinations, envelope building and signing.
+- **[Verification & security](https://github.com/jinternals/webhooks/blob/main/docs/guides/verification-and-security.md)** — HMAC & Ed25519 verification, the replay window, secret rotation, SSRF guard, redaction-safe logging.
+- **[Transport authentication](https://github.com/jinternals/webhooks/blob/main/docs/guides/transport-authentication.md)** — adding an OAuth2 `Authorization: Bearer` token on both sides, alongside the webhook signature (runnable in `producer-auth-sample` / `consumer-auth-sample`).
+- **[Reliability](https://github.com/jinternals/webhooks/blob/main/docs/guides/reliability.md)** — in-process retry & backoff, honoring `Retry-After`, sync vs async handling, dead-letter failure hooks.
+- **[Zero-webhook-loss queueing](https://github.com/jinternals/webhooks/blob/main/docs/guides/zero-loss-queueing.md)** — durable producer + consumer queueing and cross-instance idempotency with NATS JetStream (`producer-nats-sample` / `consumer-nats-sample`).
+- **[Observability](https://github.com/jinternals/webhooks/blob/main/docs/guides/observability.md)** — structured logging, `webhook-id` correlation, delivery/event lag, opt-in metrics, tracing.
+
+### Reference (lookup)
+- **[Configuration reference](https://github.com/jinternals/webhooks/blob/main/docs/reference/configuration.md)** — every `webhooks.*` property, with type and default.
+- **[Beans & extension points](https://github.com/jinternals/webhooks/blob/main/docs/reference/beans-and-spis.md)** — the supported replaceable beans / SPIs.
+- **[Annotations](https://github.com/jinternals/webhooks/blob/main/docs/reference/annotations.md)** — `@WebhookType`, `@Redact`, `@WebhookHandler`, `@WebhookClient`, `@EnableWebhookClients`.
+- **[HTTP status codes](https://github.com/jinternals/webhooks/blob/main/docs/reference/http-status-codes.md)** — what the consumer returns and why.
+
+### Operations
+- **[Runbook](https://github.com/jinternals/webhooks/blob/main/docs/operations/runbook.md)** — deployment topology, scaling, failure modes, what to alert on.
+- **[Releasing & maintenance](https://github.com/jinternals/webhooks/blob/main/docs/operations/releasing.md)** — `1.x` / `2.x` Spring Boot alignment, `-SNAPSHOT` & Maven Central CI/CD, and security backports.
+- **[FAQ](https://github.com/jinternals/webhooks/blob/main/docs/operations/faq.md)** — common questions and gotchas.
+
+### Deep references
+- **[`SPEC.md`](https://github.com/jinternals/webhooks/blob/main/docs/reference/SPEC.md)** — the full internal design specification.
+- **[`STANDARD_WEBHOOKS.md`](https://github.com/jinternals/webhooks/blob/main/docs/reference/STANDARD_WEBHOOKS.md)** — the protocol reference (headers, signature, payloads).
+
+---
+
+## At a glance
+
+| | Consumer | Producer |
+| --- | --- | --- |
+| **You write** | a `@WebhookType` event class + a `@WebhookHandler` method | a `@WebhookClient` interface |
+| **Library does** | verify → strict deserialize → Bean Validation → dispatch | build envelope → sign → deliver (retry) |
+| **Config root** | `webhooks.consumer.*` | `webhooks.producer.*` |
+| **Stores** | nothing | nothing |
+
+## Requirements
+
+| Requirement | Version |
+| --- | --- |
+| Java | 21 |
+| Spring Boot | 4.2.x |
+| Maven | 3.9+ |
+
+---
+
+<!-- source: docs/getting-started.md | https://github.com/jinternals/webhooks/blob/main/docs/getting-started.md -->
+
+# Getting started
+
+This walkthrough gets a **signed webhook flowing end-to-end** — one service sends it, another verifies and
+handles it — in a few minutes. Both sides are drop-in Spring Boot auto-configurations: add a dependency,
+add a little config, write a tiny bit of code.
+
+> Prefer to read the design first? See [Architecture](https://github.com/jinternals/webhooks/blob/main/docs/architecture.md). Want the full config surface?
+> See the [Configuration reference](https://github.com/jinternals/webhooks/blob/main/docs/reference/configuration.md).
+
+---
+
+## The 30-second mental model
+
+```mermaid
+flowchart LR
+    App1["Your sender app"] -->|"@WebhookClient"| Prod["webhooks-producer<br/>build + sign + POST"]
+    Prod -->|"HTTPS + signed headers"| Cons["webhooks-consumer<br/>verify + route"]
+    Cons -->|"@WebhookHandler"| App2["Your receiver app"]
+```
+
+**Text summary.** Your sender calls a `@WebhookClient` interface; the producer builds the Standard Webhooks
+envelope, signs it, and POSTs it. The consumer on the other side verifies the signature, deserializes the
+event, and calls your `@WebhookHandler`. Both are auto-configured; you never wire the plumbing yourself.
+
+---
+
+## 1. Receive a webhook (consumer)
+
+### 1.1 Add the dependency
+
+```xml
+<dependency>
+  <groupId>io.github.jinternals</groupId>
+  <artifactId>webhooks-consumer-starter</artifactId>
+  <version>${webhooks.version}</version>
+</dependency>
+```
+
+No `@EnableWebhooks`, no `@ComponentScan` tweaks — the starter auto-configures on the classpath.
+
+### 1.2 Declare an endpoint and its secret
+
+```yaml
+webhooks:
+  consumer:
+    endpoints:
+      - path: /webhooks/crm
+        secret: ${CRM_WEBHOOK_SECRET}     # the whsec_... HMAC secret shared with the sender
+```
+
+### 1.3 Define the event type
+
+The `@WebhookType` value is the wire `type` string; the class is what the `data` node deserializes into.
+
+```java
+import com.jinternals.webhooks.core.annotations.WebhookType;
+
+@WebhookType("contact.created")
+public record ContactCreated(String id, String email) { }
+```
+
+### 1.4 Write the handler
+
+```java
+import com.jinternals.webhooks.consumer.annotations.WebhookHandler;
+import com.jinternals.webhooks.consumer.model.WebhookMetadata;
+import org.springframework.stereotype.Component;
+
+@Component
+public class ContactHandlers {
+
+    @WebhookHandler
+    public void onContactCreated(ContactCreated event, WebhookMetadata metadata) {
+        // Runs only AFTER signature verification succeeds.
+        log.info("New contact {} ({})", event.id(), event.email());
+    }
+}
+```
+
+That's it. A signed POST to `/webhooks/crm` with `{"type":"contact.created","data":{…}}` is verified and
+routed to `onContactCreated`. An invalid signature never reaches your handler — it gets a `400`.
+
+> **The `WebhookMetadata` parameter is optional.** Declare it only when you want the `webhook-id`,
+> timestamps, lags, or headers; see the [Consumer guide](https://github.com/jinternals/webhooks/blob/main/docs/guides/consumer.md#handler-signatures).
+
+---
+
+## 2. Send a webhook (producer)
+
+### 2.1 Add the dependency
+
+```xml
+<dependency>
+  <groupId>io.github.jinternals</groupId>
+  <artifactId>webhooks-producer-starter</artifactId>
+  <version>${webhooks.version}</version>
+</dependency>
+```
+
+### 2.2 Declare a named destination
+
+```yaml
+webhooks:
+  producer:
+    destinations:
+      crm:
+        url: https://partner.example.com/webhooks/crm
+        secret: ${CRM_WEBHOOK_SECRET}     # same shared secret the receiver verifies with
+```
+
+### 2.3 Declare a `@WebhookClient` and enable clients
+
+```java
+import com.jinternals.webhooks.producer.annotations.WebhookClient;
+
+@WebhookClient(destination = "crm")
+public interface CrmWebhooks {
+    void send(ContactCreated event);      // the @WebhookType on the event picks the wire "type"
+}
+```
+
+```java
+@SpringBootApplication
+@EnableWebhookClients(basePackages = "com.example.webhooks")
+public class Application { }
+```
+
+### 2.4 Inject and call
+
+```java
+@Service
+public class ContactService {
+    private final CrmWebhooks crmWebhooks;
+
+    public ContactService(CrmWebhooks crmWebhooks) {
+        this.crmWebhooks = crmWebhooks;
+    }
+
+    public void created(Contact c) {
+        crmWebhooks.send(new ContactCreated(c.id(), c.email()));
+        // The library builds {"type":"contact.created","data":{…}}, signs it, and POSTs it to the
+        // "crm" destination — with in-process retry on transient failures.
+    }
+}
+```
+
+---
+
+## 3. What just happened
+
+```mermaid
+sequenceDiagram
+    participant S as Sender (@WebhookClient)
+    participant P as Producer
+    participant R as Receiver (consumer)
+    participant H as @WebhookHandler
+
+    S->>P: send(ContactCreated)
+    P->>P: build envelope + sign (HMAC-SHA256)
+    P->>R: POST /webhooks/crm<br/>webhook-id / -timestamp / -signature
+    R->>R: verify signature + replay window (5m default)
+    alt verified
+        R->>H: onContactCreated(event, metadata)
+        R-->>P: 204 No Content
+    else invalid
+        R-->>P: 400 Bad Request
+    end
+```
+
+**Text summary.** The producer turns your typed event into a signed Standard Webhooks envelope and POSTs it.
+The consumer verifies the signature and timestamp freshness (`5m` replay window by default), then — only on
+success — deserializes and dispatches to your handler, returning `204`. Anything unverified returns `400` and
+never reaches your code.
+
+---
+
+## Next steps
+
+- Security & rotation: **[Verification & security](https://github.com/jinternals/webhooks/blob/main/docs/guides/verification-and-security.md)** (`v1`/`v2a`, replay window, rotation, SSRF, redaction).
+- Understand delivery guarantees: **[Reliability](https://github.com/jinternals/webhooks/blob/main/docs/guides/reliability.md)** (retry, `Retry-After`, sync vs async, dead-letter hooks).
+- See it observable: **[Observability](https://github.com/jinternals/webhooks/blob/main/docs/guides/observability.md)** (correlation, lag logging, metrics).
+- Look up any setting: **[Configuration reference](https://github.com/jinternals/webhooks/blob/main/docs/reference/configuration.md)**.
+- Run the bundled demo app: [`webhooks-sample`](https://github.com/jinternals/webhooks/blob/main/webhooks-sample/README.md).
+
+---
+
+<!-- source: docs/architecture.md | https://github.com/jinternals/webhooks/blob/main/docs/architecture.md -->
+
+# Architecture
+
+This page gives the mental model: the modules, how a webhook travels through each side, the wire format,
+and the single most important design decision — **no storage**.
+
+---
+
+## Modules
+
+The project is a Maven reactor of five library modules: `webhooks-core` plus a starter + autoconfigure
+pair for each side. Downstream apps depend on the **starter** artifacts, which transitively bring in the
+matching autoconfigure module and its runtime dependencies. The runnable demos live under the separate
+`webhooks-sample/` directory (not part of the library reactor) and depend only on the published starters.
+
+```mermaid
+flowchart TD
+    core["webhooks-core<br/>wire model, @WebhookType/@Redact,<br/>WebhookTypeRegistry, SecretProvider SPI"]
+    consumerAuto["webhooks-consumer-autoconfigure<br/>receive: verify → dispatch"]
+    consumerStarter["webhooks-consumer-starter<br/>thin starter"]
+    producerAuto["webhooks-producer-autoconfigure<br/>send: build → sign → deliver"]
+    producerStarter["webhooks-producer-starter<br/>thin starter"]
+    samples["webhooks-sample/*<br/>standalone demo apps (quickstart, NATS, auth, SPI)"]
+
+    core --> consumerAuto
+    core --> producerAuto
+    consumerAuto --> consumerStarter
+    producerAuto --> producerStarter
+    consumerStarter --> samples
+    producerStarter --> samples
+```
+
+| Module | Responsibility |
+| --- | --- |
+| `webhooks-core` | The shared wire model (`Envelope`, `WebhookHeaders`), the `@WebhookType`/`@Redact` annotations, the `WebhookRedactor`, the `WebhookTypeRegistry`, and the generic `SecretProvider<T>` SPI. Depended on by both sides. |
+| `webhooks-consumer-autoconfigure` | The receiver auto-configuration: verification, routing, strict deserialization, Bean Validation, dispatch. Added via `webhooks-consumer-starter`. |
+| `webhooks-consumer-starter` | Thin Spring Boot starter — the dependency downstream receiver apps add; transitively brings in `webhooks-consumer-autoconfigure` and its runtime deps. |
+| `webhooks-producer-autoconfigure` | The annotation-driven sender (`@WebhookClient`) auto-configuration: envelope building, signing, delivery with in-process retry. Added via `webhooks-producer-starter`. |
+| `webhooks-producer-starter` | Thin Spring Boot starter — the dependency downstream sender apps add; transitively brings in `webhooks-producer-autoconfigure` and its runtime deps. |
+| `webhooks-sample/*` | Standalone Spring Boot sample apps (under `webhooks-sample/`, outside the library reactor): quickstart (`producer-sample`, `consumer-sample`), zero-loss NATS JetStream queueing (`producer-nats-sample`, `consumer-nats-sample`), OAuth2 JWT transport auth (`producer-auth-sample`, `consumer-auth-sample`), and custom SPI overrides (`spi-sample`). |
+
+The two sides are **independent** — you can depend on just the consumer, just the producer, or both. They
+share nothing at runtime; they meet only on the wire.
+
+---
+
+## The wire format
+
+Both sides speak the Standard Webhooks envelope. It is JSON with three top-level fields, delivered with
+three signing headers.
+
+```json
+{
+  "type": "contact.created",
+  "timestamp": "2022-11-03T20:26:10.344522Z",
+  "data": { "id": "ct_1", "email": "a@b.com" }
+}
+```
+
+| Header | Meaning |
+| --- | --- |
+| `webhook-id` | Stable id for this message; the correlation / idempotency key (stable across the sender's retries). |
+| `webhook-timestamp` | Unix-seconds time of **this delivery attempt**; signed, and checked against the replay window when enabled. |
+| `webhook-signature` | `v1,<base64 HMAC-SHA256>` over `webhook-id.webhook-timestamp.body` (symmetric), or `v2a,<base64 Ed25519>` over `SHA-256(endpoint_id.webhook-id.webhook-timestamp.body)` (asymmetric; see [verification & security](https://github.com/jinternals/webhooks/blob/main/docs/guides/verification-and-security.md#asymmetric-signatures-ed25519-v2a)). May carry multiple space-separated signatures during rotation or a scheme migration. |
+
+The envelope-level `timestamp` is the **event-occurrence** time (distinct from the delivery `webhook-timestamp`).
+See [STANDARD_WEBHOOKS.md](https://github.com/jinternals/webhooks/blob/main/docs/reference/STANDARD_WEBHOOKS.md) for the full protocol.
+
+---
+
+## Consumer: the receive pipeline
+
+Every configured path is served by one generic controller. A request flows through verification first, then
+routing, then dispatch — and anything that fails verification or routing never reaches your handler.
+
+```mermaid
+flowchart TD
+    In["POST /webhooks/…"] --> Ep{"endpoint<br/>configured?"}
+    Ep -- no --> E500["500 (config error)"]
+    Ep -- yes --> Verify{"signature valid?<br/>(+ replay window)"}
+    Verify -- no --> E400V["400 + metric reason"]
+    Verify -- yes --> Dedup{"duplicate<br/>webhook-id?"}
+    Dedup -- yes --> Ack204a["204 (ignored)"]
+    Dedup -- no --> Route{"type known &<br/>endpoint accepts?"}
+    Route -- no --> Policy{"unknown-type<br/>policy"}
+    Policy -- ack-and-ignore --> Ack204b["204"]
+    Policy -- reject --> E400T["400"]
+    Route -- yes --> Schema{"strict deserialize +<br/>Bean Validation OK?"}
+    Schema -- no --> E400S["400"]
+    Schema -- yes --> Lag["log lags + emit metrics"]
+    Lag --> Exec["HandlerExecutor<br/>(sync inline / async pool)"]
+    Exec --> H["@WebhookHandler"]
+    Exec --> Ack204c["204"]
+```
+
+**Text summary.** The controller resolves the matched endpoint, then
+verifies the signature and `5m` replay window (enabled by default), optionally de-duplicates, checks the type
+is known and accepted, strictly deserializes and validates the `@WebhookType` payload (Bean Validation),
+records lags and metrics, then dispatches to your handler via the configured executor (inline for `sync`,
+off-thread for `async`). Each failure point returns the right HTTP status for the sender to act on. See the
+[Consumer guide](https://github.com/jinternals/webhooks/blob/main/docs/guides/consumer.md) and [HTTP status codes](https://github.com/jinternals/webhooks/blob/main/docs/reference/http-status-codes.md).
+
+---
+
+## Producer: the send pipeline
+
+A `@WebhookClient` method call becomes a signed POST, wrapped in in-process retry.
+
+```mermaid
+flowchart TD
+    Call["client.send(event)"] --> Pub["WebhookPublisher<br/>serialize envelope once from @WebhookType"]
+    Pub --> Retry["RetryingWebhookTransport"]
+    Retry --> Guard{"destination URL<br/>allowed? (SSRF)"}
+    Guard -- no --> Fatal["fatal: WebhookDeliveryException"]
+    Guard -- yes --> Sign["WebhookSigner (per attempt)<br/>fresh webhook-timestamp + v1 HMAC / v2a Ed25519"]
+    Sign --> Intercept["InterceptingWebhookTransport<br/>WebhookRequestInterceptor(s)<br/>e.g. Authorization: Bearer"]
+    Intercept --> Base["RestClientWebhookTransport<br/>POST"]
+    Base --> Resp{"response"}
+    Resp -- "2xx" --> Done["delivered"]
+    Resp -- "3xx / fatal 4xx" --> Abandon["abandon → dead-letter hook → throw"]
+    Resp -- "retryable 5xx/429/transport" --> More{"attempts left?"}
+    More -- yes --> Backoff["backoff (honors Retry-After) → retry"]
+    Backoff --> Sign
+    More -- no --> Abandon
+```
+
+**Text summary.** The publisher builds and serializes the envelope once from the event's `@WebhookType`, and
+the retrying transport validates the destination URL once before attempting delivery. On **each attempt**, a
+fresh `webhook-timestamp` and `webhook-signature` (`v1` HMAC or `v2a` Ed25519, dual-signing during secret
+rotation, or omitted when `signing-enabled=false`) are computed over the unchanged `webhook-id` and body. Any
+`WebhookRequestInterceptor`s then run (the `InterceptingWebhookTransport` layer — e.g. adding an
+`Authorization: Bearer` token for transport auth) before the base transport POSTs. The result is classified:
+`2xx` is done; a `3xx` redirect (`Redirect.NEVER`) or fatal `4xx` is abandoned immediately; a retryable
+`5xx`/`429`/transport error is retried with exponential backoff (honoring `Retry-After`) until attempts are
+exhausted, then abandoned — refreshing both the Standard Webhooks timestamp/signature and any short-lived
+bearer token on every retry. Abandoning fires the dead-letter hook and rethrows. See the
+[Producer guide](https://github.com/jinternals/webhooks/blob/main/docs/guides/producer.md) and [Reliability](https://github.com/jinternals/webhooks/blob/main/docs/guides/reliability.md).
+
+---
+
+## The no-storage design
+
+The single most important thing to understand: **the toolkit holds no state.**
+
+- No delivery history, no attempt log, no retry queue, no idempotency store (by default).
+- The producer retries transient failures **in process** (bounded attempts, backoff on the calling thread)
+  and then throws — it never spools to disk or a queue.
+- The consumer returns the right HTTP status and lets the **sender's** retry be the durability mechanism.
+
+```mermaid
+flowchart LR
+    subgraph InProcess["In-process only (no persistence)"]
+        R["bounded retry + backoff"]
+        I["optional in-memory, size-capped dedupe"]
+    end
+    Durable["Durable retry / dead-letter"] -. "your responsibility" .-> Queue[("your queue / store")]
+    Hook["WebhookDeliveryListener / HandlerFailureListener"] --> Queue
+```
+
+**Text summary.** Retry and optional dedupe are in-memory and bounded, so they never breach no-storage.
+Durable, cross-restart retry and dead-lettering are **your** responsibility — the toolkit gives you the
+hooks (`WebhookDeliveryListener`, `HandlerFailureListener`) and the send-ready request to persist, but never
+holds the state itself.
+
+### Why this matters
+
+- **Stateless scaling.** Any instance can handle any delivery; no shared delivery state to coordinate.
+- **No data retention surface.** Nothing sensitive is spooled to disk by the toolkit.
+- **Honest acknowledgement.** A `sync` `2xx` means "processed", not "queued" — the sender's retry covers
+  the rest. See [Reliability → sync vs async](https://github.com/jinternals/webhooks/blob/main/docs/guides/reliability.md#sync-vs-async-handling).
+
+The trade-off: there is **no built-in durable retry**. If a delivery must survive a receiver outage beyond
+the sender's own retry budget, plug a queue in behind the `WebhookTransport` bean and capture abandons with
+the dead-letter hook. See [Reliability](https://github.com/jinternals/webhooks/blob/main/docs/guides/reliability.md) and the [Runbook](https://github.com/jinternals/webhooks/blob/main/docs/operations/runbook.md).
+
+---
+
+## Cross-cutting concerns
+
+These apply to both sides and have their own guides:
+
+| Concern | Guide |
+| --- | --- |
+| Signature verification, replay window, secret rotation, SSRF guard, redaction | [Verification & security](https://github.com/jinternals/webhooks/blob/main/docs/guides/verification-and-security.md) |
+| Transport authentication (OAuth2 / JWT bearer tokens) | [Transport authentication](https://github.com/jinternals/webhooks/blob/main/docs/guides/transport-authentication.md) |
+| Retry, `Retry-After`, sync vs async, dead-letter hooks | [Reliability](https://github.com/jinternals/webhooks/blob/main/docs/guides/reliability.md) |
+| Durable zero-webhook-loss queueing (NATS JetStream) | [Zero-webhook-loss queueing](https://github.com/jinternals/webhooks/blob/main/docs/guides/zero-loss-queueing.md) |
+| Correlation, lag logging, metrics, tracing | [Observability](https://github.com/jinternals/webhooks/blob/main/docs/guides/observability.md) |
+| Replaceable beans / SPIs | [Beans & extension points](https://github.com/jinternals/webhooks/blob/main/docs/reference/beans-and-spis.md) |
+
+---
+
+<!-- source: docs/guides/consumer.md | https://github.com/jinternals/webhooks/blob/main/docs/guides/consumer.md -->
+
+# Consumer guide
+
+How to **receive** webhooks: declare endpoints, model events with `@WebhookType`, handle them with
+`@WebhookHandler`, and control routing, payload validation, and the unknown-type policy.
+
+> First time? Do the [Getting started](https://github.com/jinternals/webhooks/blob/main/docs/getting-started.md#1-receive-a-webhook-consumer) steps, then come
+> back here for the detail. For the full property list see the
+> [Configuration reference](https://github.com/jinternals/webhooks/blob/main/docs/reference/configuration.md#consumer-webhooksconsumer).
+
+---
+
+## The receive pipeline
+
+```mermaid
+flowchart TD
+    In["POST /webhooks/…"] --> V["verify signature"]
+    V --> Dedup["optional dedupe"]
+    Dedup --> Parse["parse envelope → resolve @WebhookType class"]
+    Parse --> Accept{"endpoint accepts type?"}
+    Accept -- no --> Unknown["unknown-type policy"]
+    Accept -- yes --> Deser["deserialize data → event object (strict)"]
+    Deser --> Validate["Bean Validation on the event"]
+    Validate --> Dispatch["@WebhookHandler (sync / async)"]
+```
+
+**Text summary.** Verify → (dedupe) → parse envelope → check the type is known and accepted →
+deserialize (strict) → validate the event → dispatch. Verification is always first; your handler only
+ever sees verified, routed, well-typed, valid events.
+
+---
+
+## Endpoints
+
+An endpoint is a listen path plus the secret used to verify requests to it. Declare one or many.
+
+```yaml
+webhooks:
+  consumer:
+    endpoints:
+      - path: /webhooks/crm
+        secret: ${CRM_WEBHOOK_SECRET}
+```
+
+### One endpoint, many types
+
+Omit `types` to accept **any** known `@WebhookType`; list `types` to restrict the endpoint to an allow-list. This
+lets one URL serve several event types, each routed to its own handler:
+
+```yaml
+    endpoints:
+      - path: /webhooks/crm
+        secret: ${CRM_WEBHOOK_SECRET}
+        types: [contact.created, contact.updated, contact.deleted]   # allow-list
+```
+
+A type outside the list is treated as "unknown for this endpoint" and handled by the
+[unknown-type policy](#unknown-type-policy).
+
+---
+
+## Modeling events with `@WebhookType`
+
+The `@WebhookType` value is the wire `type`; the class is what the envelope's `data` node deserializes into. A
+record is the natural fit.
+
+```java
+@WebhookType("contact.created")
+public record ContactCreated(String id, String email) { }
+```
+
+- The toolkit scans the host app's `@SpringBootApplication` package(s) once at startup and builds a `type → class` registry; override with a custom `@Bean WebhookTypeRegistry`.
+- Exactly one class per `type`; a duplicate `@WebhookType` fails fast at boot.
+- Fields you don't declare are **rejected** by the strict event reader (`400`), so adding fields means updating the receiver's `@WebhookType` model first.
+
+See the [Annotations reference](https://github.com/jinternals/webhooks/blob/main/docs/reference/annotations.md#webhooktype) for the full contract.
+
+---
+
+## Handling events with `@WebhookHandler`
+
+Annotate a method on a Spring bean. The library matches on the **event parameter type**.
+
+```java
+@Component
+public class ContactHandlers {
+
+    @WebhookHandler
+    public void onCreated(ContactCreated event) { … }
+
+    @WebhookHandler
+    public void onUpdated(ContactUpdated event) { … }
+}
+```
+
+### Handler signatures
+
+A handler takes the event, and **optionally** the metadata:
+
+```java
+@WebhookHandler
+public void onCreated(ContactCreated event, WebhookMetadata metadata) {
+    log.info("webhook-id={} deliveryLag={}", metadata.webhookId(), metadata.deliveryLag().orElse(null));
+}
+```
+
+`WebhookMetadata` carries the `webhook-id`, both timestamps, delivery/event lag, the redacted
+headers, the endpoint path, and a `redactedEvent()` that masks `@Redact` fields for safe logging. It does
+not carry a trace id — the toolkit writes nothing to the `MDC`; correlation is the app's concern
+([SPEC §9b](https://github.com/jinternals/webhooks/blob/main/docs/reference/SPEC.md#9b-correlation--trace-context-app-owned)). See
+[Observability](https://github.com/jinternals/webhooks/blob/main/docs/guides/observability.md) and the
+[Annotations reference](https://github.com/jinternals/webhooks/blob/main/docs/reference/annotations.md#webhookhandler).
+
+> **Redaction-safe logging.** Mark sensitive event fields with `@Redact`; `metadata.redactedEvent()` masks
+> them. Sensitive headers (`webhook-signature`, `authorization`, `proxy-authorization`, `cookie`) are
+> redacted from `metadata.headers()` too. See
+> [Verification & security → redaction](https://github.com/jinternals/webhooks/blob/main/docs/guides/verification-and-security.md#redaction-safe-logging).
+
+---
+
+## Unknown-type policy
+
+What happens when a request's `type` has no matching `@WebhookType` class, or is outside an endpoint's allow-list:
+
+| Policy | Behavior | When to use |
+| --- | --- | --- |
+| `ack-and-ignore` (default) | Return `204` so the sender **stops retrying** an event you don't model. | You subscribe to more types than you handle. |
+| `reject` | Return `400`. | You expect to handle every type the sender emits, and want unknowns surfaced. |
+
+```yaml
+webhooks:
+  consumer:
+    unknown-type-policy: ack-and-ignore     # or: reject
+```
+
+```mermaid
+flowchart TD
+    T["incoming type"] --> K{"known @WebhookType &<br/>endpoint accepts?"}
+    K -- yes --> Handle["dispatch to handler"]
+    K -- no --> P{"unknown-type-policy"}
+    P -- "ack-and-ignore" --> A["204 (sender stops retrying)"]
+    P -- "reject" --> R["400 (fatal client error — not retried)"]
+```
+
+**Text summary.** A known, accepted type is dispatched. An unknown or disallowed type returns `204` under
+`ack-and-ignore` (silent ignore) or `400` under `reject` (surfaces as a visible `4xx` error in sender/receiver
+dashboards without triggering `5xx` retry storms).
+
+---
+
+## Per-type payload validation
+
+Validation lives on the event class itself using **Jakarta Bean Validation** — the `@WebhookType` class *is*
+the schema. Annotate the fields and the library enforces them on the deserialized event, with no
+per-type config:
+
+```java
+@WebhookType("invoice.paid")
+@Data
+public class InvoicePaid {
+    @NotBlank private String invoiceId;
+    @NotBlank private String customerId;
+    @Positive private BigDecimal amount;
+    @Size(min = 3, max = 3) private String currency;
+}
+```
+
+The `data` node is deserialized with a **strict** reader that rejects unknown JSON fields, and every
+deserialized event is validated (a class with no constraints trivially passes). A validation failure —
+or an unexpected field — returns `400` with an RFC 7807 `ProblemDetail`. See
+[HTTP status codes](https://github.com/jinternals/webhooks/blob/main/docs/reference/http-status-codes.md).
+
+---
+
+## Idempotency (optional, in-memory)
+
+Senders retry, so your handler may see the same `webhook-id` twice. Options, in order of robustness:
+
+1. **Make handlers idempotent** (upsert, dedupe on your own key) — always recommended.
+2. **Enable best-effort in-memory dedupe** — a size-capped LRU on `webhook-id`:
+
+   ```yaml
+   webhooks:
+     consumer:
+       in-memory-idempotency: true
+       in-memory-idempotency-max-size: 100000
+   ```
+
+   This is **per-instance** and **lossy on restart** — it is a cheap guard, not a guarantee.
+3. **Plug in a shared store** by replacing the `IdempotencyGuard` bean (e.g. Redis) — see
+   [Beans & extension points](https://github.com/jinternals/webhooks/blob/main/docs/reference/beans-and-spis.md).
+
+---
+
+## Error handling
+
+All failures surface as RFC 7807 `ProblemDetail` responses via a `GlobalExceptionHandler`. The status is
+chosen so the **sender** does the right thing (retry a `5xx`, stop on a `4xx`). Full table:
+[HTTP status codes](https://github.com/jinternals/webhooks/blob/main/docs/reference/http-status-codes.md).
+
+---
+
+## Related
+
+- Sync vs async handler execution, and failure hooks → [Reliability](https://github.com/jinternals/webhooks/blob/main/docs/guides/reliability.md)
+- Verification, replay window, secret rotation → [Verification & security](https://github.com/jinternals/webhooks/blob/main/docs/guides/verification-and-security.md)
+- Correlation, lags, metrics → [Observability](https://github.com/jinternals/webhooks/blob/main/docs/guides/observability.md)
+- Every `webhooks.consumer.*` key → [Configuration reference](https://github.com/jinternals/webhooks/blob/main/docs/reference/configuration.md)
+
+---
+
+<!-- source: docs/guides/producer.md | https://github.com/jinternals/webhooks/blob/main/docs/guides/producer.md -->
+
+# Producer guide
+
+How to **send** webhooks: declare named destinations, define `@WebhookClient` interfaces, and let the
+library build, sign, and deliver the Standard Webhooks envelope with in-process retry.
+
+> First time? Do the [Getting started](https://github.com/jinternals/webhooks/blob/main/docs/getting-started.md#2-send-a-webhook-producer) steps. For the full
+> property list see the [Configuration reference](https://github.com/jinternals/webhooks/blob/main/docs/reference/configuration.md#producer-webhooksproducer).
+
+---
+
+## The send pipeline
+
+```mermaid
+flowchart LR
+    Call["client.send(event)"] --> B["build envelope from @WebhookType"]
+    B --> G["validate URL (SSRF guard)"]
+    G --> S["sign per attempt (v1 HMAC / v2a Ed25519)"]
+    S --> D["intercept + POST (with retry)"]
+    D --> R{"result"}
+    R -- "2xx" --> OK["done"]
+    R -- "exhausted / fatal" --> T["throw WebhookDeliveryException<br/>(+ dead-letter hook)"]
+```
+
+**Text summary.** Your `@WebhookClient` call becomes a typed event → the publisher wraps it in the envelope
+(the event's `@WebhookType` supplies the wire `type`) → the URL guard checks the destination once → each
+delivery attempt stamps a fresh `webhook-timestamp` + `webhook-signature` (`v1` HMAC or `v2a` Ed25519), runs
+any `WebhookRequestInterceptor`s, and POSTs with in-process retry. Success returns normally; a fatal or
+exhausted failure throws (and fires the dead-letter hook). See [Reliability](https://github.com/jinternals/webhooks/blob/main/docs/guides/reliability.md) for the retry detail.
+
+---
+
+## Named destinations
+
+A destination is a URL plus the signing secret shared with the receiver. Name each one; the name is what a
+`@WebhookClient` targets.
+
+```yaml
+webhooks:
+  producer:
+    destinations:
+      crm:
+        url: https://partner.example.com/webhooks/crm
+        secret: ${CRM_WEBHOOK_SECRET}
+      billing:
+        url: https://billing.example.com/webhooks
+        secret: ${BILLING_WEBHOOK_SECRET}
+```
+
+---
+
+## `@WebhookClient` interfaces
+
+Declare an interface; the library generates the implementation. Each method's **parameter** is a `@WebhookType`
+event — its `@WebhookType` value becomes the envelope `type`.
+
+```java
+@WebhookClient(destination = "crm")
+public interface CrmWebhooks {
+    void send(ContactCreated event);
+    void send(ContactUpdated event);     // overloads route by the event's @WebhookType
+}
+```
+
+Enable client scanning once, on a configuration class:
+
+```java
+@SpringBootApplication
+@EnableWebhookClients(basePackages = "com.example.webhooks")
+public class Application { }
+```
+
+Then inject and call like any bean:
+
+```java
+@Service
+public class ContactService {
+    private final CrmWebhooks crm;
+    ContactService(CrmWebhooks crm) { this.crm = crm; }
+
+    void onCreated(Contact c) {
+        crm.send(new ContactCreated(c.id(), c.email()));
+    }
+}
+```
+
+See the [Annotations reference](https://github.com/jinternals/webhooks/blob/main/docs/reference/annotations.md#webhookclient) for the full contract.
+
+---
+
+## What the library builds
+
+For `crm.send(new ContactCreated("ct_1", "a@b.com"))` the producer POSTs to the `crm` destination:
+
+```
+POST https://partner.example.com/webhooks/crm
+content-type: application/json
+webhook-id: msg_<generated>
+webhook-timestamp: 1700000000
+webhook-signature: v1,<base64 HMAC-SHA256 over id.timestamp.body>
+
+{"type":"contact.created","timestamp":"…","data":{"id":"ct_1","email":"a@b.com"}}
+```
+
+The `webhook-signature` is computed with the destination's secret; during rotation it carries **multiple**
+space-separated signatures (see [secret rotation](https://github.com/jinternals/webhooks/blob/main/docs/guides/verification-and-security.md#secret-rotation)). The
+scheme follows the secret's prefix — a `whsec_` secret produces `v1,…` HMAC (shown above), a `whsk_` key
+produces `v2a,…` Ed25519 (see [asymmetric signatures](https://github.com/jinternals/webhooks/blob/main/docs/guides/verification-and-security.md#asymmetric-signatures-ed25519-v2a)).
+
+---
+
+## Delivery guarantees & failure
+
+Delivery is synchronous from the caller's perspective, with **in-process** retry on transient failures:
+
+| Result | Behavior |
+| --- | --- |
+| `2xx` | Returns normally — delivered. |
+| Retryable (`5xx`, `429`, transport error) | Retried with exponential backoff (honors `Retry-After`) up to `max-attempts`, then throws. |
+| Fatal (`4xx` other than `429`, or SSRF-blocked URL) | Throws immediately — never retried. |
+
+On the final failure a `WebhookDeliveryException` is thrown to **your** calling code, and the
+`WebhookDeliveryListener` dead-letter hook fires once with the send-ready request. The toolkit never spools
+the failed delivery itself — durability is your choice. Full detail: [Reliability](https://github.com/jinternals/webhooks/blob/main/docs/guides/reliability.md).
+
+```java
+try {
+    crm.send(event);
+} catch (WebhookDeliveryException e) {
+    // Decide: enqueue for later, alert, drop. The library already tried (retrying transport) and
+    // already fired the dead-letter hook; this is your business-level fallback.
+}
+```
+
+---
+
+## Timeouts & SSRF guard
+
+- **Timeouts** stop a stalled destination from pinning the calling thread
+  (`connect-timeout` 5s, `read-timeout` 10s by default). A timeout is retryable.
+- **SSRF guard** (`security.allowed-hosts`) is an optional allow-list of destination hosts; off by default
+  (hosts come from trusted config). A blocked URL fails fast, before any request.
+
+```yaml
+webhooks:
+  producer:
+    http:
+      connect-timeout: 5s
+      read-timeout: 10s
+    security:
+      allowed-hosts: [partner.example.com, billing.example.com]   # empty = no restriction
+```
+
+See [Verification & security → SSRF guard](https://github.com/jinternals/webhooks/blob/main/docs/guides/verification-and-security.md#destination-url-guard-ssrf).
+
+---
+
+## Customizing delivery
+
+Replace any part of the chain with your own `@Bean`:
+
+| Bean | Replace / add to… |
+| --- | --- |
+| `WebhookRequestInterceptor` (`0..n`, additive) | attach outbound headers per attempt (e.g. `Authorization: Bearer <jwt>`, `x-trace-id`) while keeping built-in retry and SSRF guard. |
+| `WebhookTransport` | send asynchronously, through a durable queue (see [Zero-loss queueing](https://github.com/jinternals/webhooks/blob/main/docs/guides/zero-loss-queueing.md)), or with a different retry policy. |
+| `@Bean("webhookProducerRestClient") RestClient` | tune HTTP (proxies, TLS, connection pool); must use bean name `webhookProducerRestClient`. |
+| `WebhookSigner` | change the signing scheme. |
+| `@Bean("destinationSecretProvider") SecretProvider<Destination>` | resolve secrets from a secrets manager; **must** be named `destinationSecretProvider` so it backs off the default without colliding with the consumer's `SecretProvider<Endpoint>`. |
+| `DestinationUrlValidator` | implement a custom outbound-URL policy (CIDR, DNS-rebind blocking). |
+| `WebhookDeliveryListener` | capture abandoned deliveries in a dead-letter store. |
+
+See [Beans & extension points](https://github.com/jinternals/webhooks/blob/main/docs/reference/beans-and-spis.md).
+
+---
+
+## Related
+
+- Retry, backoff, `Retry-After`, dead-letter hooks → [Reliability](https://github.com/jinternals/webhooks/blob/main/docs/guides/reliability.md)
+- Signing, secret rotation, SSRF → [Verification & security](https://github.com/jinternals/webhooks/blob/main/docs/guides/verification-and-security.md)
+- Send-side metrics and tracing → [Observability](https://github.com/jinternals/webhooks/blob/main/docs/guides/observability.md)
+- Every `webhooks.producer.*` key → [Configuration reference](https://github.com/jinternals/webhooks/blob/main/docs/reference/configuration.md)
+
+---
+
+<!-- source: docs/guides/verification-and-security.md | https://github.com/jinternals/webhooks/blob/main/docs/guides/verification-and-security.md -->
+
+# Verification & security
+
+How the toolkit keeps webhooks trustworthy: signature verification (symmetric HMAC `v1` and asymmetric
+Ed25519 `v2a`), the replay window (enabled by default), zero-downtime secret rotation, the outbound SSRF guard, and
+redaction-safe logging. These concerns apply to both sides — the producer signs, the consumer verifies.
+
+> For the protocol-level detail (exact signing string, header formats) see
+> [`STANDARD_WEBHOOKS.md`](https://github.com/jinternals/webhooks/blob/main/docs/reference/STANDARD_WEBHOOKS.md). For every property mentioned here see the
+> [Configuration reference](https://github.com/jinternals/webhooks/blob/main/docs/reference/configuration.md).
+
+---
+
+## Signature verification
+
+Every inbound request is verified **before** anything else happens — before deserialization, before your
+handler, before any logging of the body. An unverified request never reaches your code.
+
+The default signature is `v1,<base64 HMAC-SHA256>` computed over the exact string
+`webhook-id.webhook-timestamp.body` using the endpoint's secret. The consumer recomputes it over the **raw**
+received bytes and compares in constant time. The scheme is chosen **per secret, by prefix** — a `whsec_`
+secret uses symmetric `v1` HMAC, a `whpk_` public key uses asymmetric `v2a` Ed25519
+([below](#asymmetric-signatures-ed25519-v2a)) — so an endpoint can verify either, or both during a migration,
+with no extra flag.
+
+```mermaid
+flowchart TD
+    In["POST with webhook-id / -timestamp / -signature"] --> S{"secret configured<br/>for endpoint?"}
+    S -- no --> R2["400 (metric reason=no-secret)"]
+    S -- yes --> H{"all three<br/>headers present?"}
+    H -- no --> R1["400 (metric reason=missing-headers)"]
+    H -- yes --> T{"replay window<br/>enabled?"}
+    T -- "yes & stale" --> R3["400 (metric reason=timestamp)"]
+    T -- "no / fresh" --> V{"v1 HMAC or v2a Ed25519<br/>matches any secret?"}
+    V -- no --> R4["400 (metric reason=signature)"]
+    V -- yes --> OK["verified → continue pipeline"]
+```
+
+**Text summary.** Verification checks, in order: at least one secret/key exists for the matched endpoint; all
+three signing headers are present; (if the replay window is enabled) the timestamp is fresh; and the
+signature (`v1` HMAC or `v2a` Ed25519) matches the primary secret or any rotation secret. The first failure
+returns a `400` `ProblemDetail` (`type: urn:webhooks:verification-failed`) whose `detail` names the cause (e.g.
+`No matching signature found`), and records it on the `webhook.verification.failed` metric as a
+low-cardinality `reason` tag (`no-secret`, `missing-headers`, `timestamp`, `signature`, `other`). The `reason`
+is a metric tag, not a response field. See [Observability → metrics](https://github.com/jinternals/webhooks/blob/main/docs/guides/observability.md#opt-in-metrics).
+
+### Why verification is first
+
+The raw body is verified against the signature **before** it is parsed or logged. A forged or tampered body
+fails the HMAC check and is rejected with `400` — your deserialization, schema validation, and handler code
+only ever run on authentic payloads. This is also why the body-size limit (`max-body-size`, default 256 KB)
+is enforced *before* verification: an oversized POST is rejected with `413` without reading it all into
+memory.
+
+---
+
+## Asymmetric signatures (Ed25519 `v2a`)
+
+The default `v1` scheme is **symmetric**: the same `whsec_` secret both signs (producer) and verifies
+(consumer). That means a compromised receiver can forge deliveries that look authentic. The **asymmetric**
+`v2a` scheme removes that risk — the producer signs with an Ed25519 **private** key and the consumer
+verifies with only the matching **public** key, so the receiver can check authenticity but can never produce
+a valid signature.
+
+Use `v2a` when the two sides are in different trust domains (e.g. you send to a third party, or receive from
+one) and you don't want the receiver to hold a secret capable of impersonating the sender. Everything else —
+the three headers, the replay window, rotation, dual-signing — works exactly as for `v1`.
+
+### What changes vs `v1`
+
+| | `v1` (symmetric) | `v2a` (asymmetric) |
+| --- | --- | --- |
+| Producer secret | `whsec_` HMAC secret | `whsk_` Ed25519 **private** key |
+| Consumer secret | the **same** `whsec_` secret | `whpk_` Ed25519 **public** key (the producer's public half) |
+| Signed content | `msg_id.timestamp.payload` | `endpoint_id.msg_id.timestamp.payload` |
+| Extra config | — | an `endpoint-id`, identical on both sides |
+| Header | `v1,<base64>` | `v2a,<base64>` (space-separated alongside any `v1,…`) |
+
+The signature is `v2a,base64(ed25519_sign(privateKey, SHA-256(endpoint_id.msg_id.timestamp.payload)))`.
+
+### Why the `endpoint-id` is required
+
+With symmetric `v1`, every endpoint has its **own** secret, so a signature is implicitly bound to that one
+endpoint — no other endpoint knows the secret, so the signature can't verify anywhere else. Asymmetric `v2a`
+breaks that assumption: the verifying material is a **public** key, which is *not* a secret and is routinely
+**reused across many endpoints or customers** (that's a large part of the point — one key pair, many
+receivers). That reuse opens a gap the `endpoint-id` closes:
+
+- **Prevents cross-endpoint replay.** Suppose a producer signs deliveries for both endpoint A and endpoint B
+  with the same key pair, and B trusts the same public key as A. Without a binding, a genuine, correctly
+  signed delivery meant for A could be **captured and re-posted to B** — the signature would still verify,
+  because it's the same key. Mixing the `endpoint-id` into the signed content makes the signature valid for
+  **only** the endpoint it was made for: A's signature was computed over `A.msg_id.ts.payload`, so it fails
+  at B, which rebuilds and checks `B.msg_id.ts.payload`.
+- **Lets one key pair safely serve many endpoints.** Because the id is what distinguishes them, you don't
+  need a separate key per endpoint to stay isolated — the shared public key plus a distinct `endpoint-id`
+  per endpoint is enough.
+
+The `endpoint-id` is **never sent on the wire**. Each side rebuilds the signed content from its *own
+configured* value, so an attacker can't just change an id in the request to make a signature match — there is
+no id in the request to change. That's also why both sides must be configured with the **same** value out of
+band: it's part of the signature, not part of the message.
+
+> This is the asymmetric counterpart of the per-endpoint secret in `v1`. It is **not** a replacement for the
+> [replay window](#replay-window) — the `endpoint-id` stops a delivery from being replayed *to a different
+> endpoint*; the replay window stops a delivery from being replayed *to the same endpoint later*. Use both
+> for internet-facing `v2a` endpoints.
+
+### Setup — exactly what to configure on each side
+
+**1. Generate an Ed25519 key pair.** Use any Standard Webhooks SDK to produce a `whsk_`/`whpk_` pair (the
+value after the prefix is the Base64 of the raw 32-byte key). Keep the `whsk_` private key on the **producer**
+only; give the `whpk_` public key to the **receiver**. They are interoperable with any conforming sender or
+SDK.
+
+**2. Pick a stable `endpoint-id`** — any identifier **without a `.`** (that character is the signed-content
+delimiter), e.g. `ep_2fVZdC8Kx9TR4ZoCqHWt3NnLgRb`. Both sides must use the **same** value for the same
+destination/endpoint.
+
+**3. Configure the producer** — the private key plus the endpoint-id, per destination:
+
+```yaml
+webhooks:
+  producer:
+    destinations:
+      crm:
+        url: https://partner.example.com/webhooks/crm
+        endpoint-id: ep_2fVZdC8Kx9TR4ZoCqHWt3NnLgRb    # required; must not contain '.'
+        secret: ${CRM_WEBHOOK_PRIVATE_KEY}             # whsk_… — never share this
+```
+
+**4. Configure the consumer** — the matching public key plus the **same** endpoint-id, per endpoint:
+
+```yaml
+webhooks:
+  consumer:
+    endpoints:
+      - path: /webhooks/crm
+        endpoint-id: ep_2fVZdC8Kx9TR4ZoCqHWt3NnLgRb    # must match the producer exactly
+        secret: ${CRM_WEBHOOK_PUBLIC_KEY}              # whpk_… the producer shared with you
+```
+
+That's it. The producer sees the `whsk_` prefix and signs `v2a`; the consumer sees the `whpk_` prefix and
+verifies `v2a`. No code changes and no extra flag.
+
+```mermaid
+sequenceDiagram
+    participant P as Producer (holds whsk_ private key)
+    participant R as Receiver (holds whpk_ public key)
+    Note over P,R: both configured with the SAME endpoint-id (never sent)
+    P->>P: sign SHA-256(endpoint_id.msg_id.ts.payload) with private key
+    P->>R: POST  webhook-signature: v2a,(base64)
+    R->>R: rebuild endpoint_id.msg_id.ts.payload from its own config
+    R->>R: verify signature with public key → accept / 400
+```
+
+### Fan-out, rotation, and migration
+
+- **One producer → many receivers (fan-out).** Each `destination` carries its own `endpoint-id` and key.
+  Two destinations may share a key pair by repeating the same `whsk_` value; keep the `endpoint-id`s
+  distinct so a signature for one receiver can't verify at another.
+- **One path ← many *independent* producers.** Out of scope for the scheme — configure **one endpoint per
+  producer** (each with its own `endpoint-id` and that producer's public key) rather than multiplexing one
+  endpoint across senders.
+- **Rotation.** The same blue/green dance as `v1` ([below](#secret-rotation)) with two `whsk_`/`whpk_` keys
+  in `additional-secrets` — the producer dual-signs, the receiver trusts both, then each side retires the old
+  key.
+- **Migrating `v1 → v2a`.** Put both a `whsec_` and the new `whsk_`/`whpk_` key in `secret` +
+  `additional-secrets`. The producer dual-signs `v1,… v2a,…`; the receiver accepts whichever it can verify,
+  so you can cut over at your own pace, then drop the `whsec_` secret.
+
+### If it's misconfigured, it fails at startup
+
+Both sides validate `v2a` material when the context starts (not on the first request) and render a clean
+`APPLICATION FAILED TO START` report — never the key material — naming the target and the fix:
+
+- a `whsk_`/`whpk_` key present with **no `endpoint-id`**;
+- an `endpoint-id` containing a `.`;
+- a malformed key (doesn't decode to a 32-byte Ed25519 key);
+- the **wrong half** of the pair — a `whpk_` public key on the producer, or a `whsk_` private key on the
+  consumer;
+- an `endpoint-id` set on a purely `v1` target is accepted but **warns** that it will be ignored.
+
+See [SPEC §8e](https://github.com/jinternals/webhooks/blob/main/docs/reference/SPEC.md#8e-asymmetric-verification--ed25519-v2a-whpk_) (consumer) and
+[§19i](https://github.com/jinternals/webhooks/blob/main/docs/reference/SPEC.md#19i-asymmetric-signing--ed25519-v2a-whsk_) (producer) for the full contract.
+
+---
+
+## Disabling signing / verification
+
+Message signing (producer) and signature verification (consumer) can each be turned off **independently**.
+Both are **on by default** and the two sides are unrelated flags — turning one off has no effect on the other.
+
+```yaml
+# producer: stop adding the webhook-signature header
+webhooks:
+  producer:
+    signing-enabled: false     # sends deliveries UNSIGNED; no destination secret required
+
+# consumer: stop checking the webhook-signature header
+webhooks:
+  consumer:
+    signature-verification-enabled: false   # accepts EVERY request; no endpoint secret required
+```
+
+### Disabling signing
+
+With `webhooks.producer.signing-enabled=false` the producer wires the no-op signer: deliveries carry **no**
+`webhook-signature` header and **no signing secret is required** on any destination. This is message
+authentication removed — a receiver that verifies signatures will reject the unsigned deliveries.
+
+### Disabling verification
+
+With `webhooks.consumer.signature-verification-enabled=false` the consumer wires the no-op verifier: **every**
+inbound request is accepted without checking its signature, **no endpoint secret is required**, and
+`validate-secrets-on-startup` is skipped. A prominent `SECURITY: … DISABLED …` **WARN is logged at every
+startup** so the state is never silent.
+
+> **Security note.** Disabling either side removes the message-authentication layer. An endpoint with
+> verification off accepts forged payloads from anyone who can reach it. Only disable when authenticity is
+> guaranteed by the **transport** instead — mutual TLS, an authenticating reverse proxy, or (on the consumer)
+> a Spring Security resource-server chain in front of the endpoint, paired with producer
+> [transport authentication](https://github.com/jinternals/webhooks/blob/main/docs/guides/transport-authentication.md). Message signing and transport auth are
+> complementary; prefer keeping both. See [SPEC §8f](https://github.com/jinternals/webhooks/blob/main/docs/reference/SPEC.md#8f-disabling-message-security) /
+> [§19h](https://github.com/jinternals/webhooks/blob/main/docs/reference/SPEC.md#19h-disabling-message-signing).
+
+To switch between the built-in schemes, just change the secret's prefix — `whsec_` for `v1`, `whsk_`/`whpk_`
+for `v2a` ([above](#asymmetric-signatures-ed25519-v2a)). For a scheme that isn't built in, publish your own
+`WebhookSigner` / `WebhookVerifier` bean — see [Beans & extension points](https://github.com/jinternals/webhooks/blob/main/docs/reference/beans-and-spis.md).
+
+---
+
+## Replay window
+
+A correctly-signed request captured off the wire can be **replayed** verbatim by an attacker — the signature
+is still valid. The replay window defends against this by rejecting requests whose `webhook-timestamp` is too
+far from the server clock.
+
+```mermaid
+flowchart LR
+    Req["signed request<br/>webhook-timestamp = T"] --> C{"|now − T| ≤<br/>replay-tolerance?"}
+    C -- yes --> Accept["accept"]
+    C -- no --> Reject["400 (metric reason=timestamp)"]
+```
+
+**Text summary.** When enabled, a request is accepted only if its timestamp is within `replay-tolerance`
+(default 5 minutes) of the server clock, in either direction. A replayed capture falls outside the window
+once the tolerance elapses and is rejected.
+
+```yaml
+webhooks:
+  consumer:
+    replay-window-enabled: true      # ENABLED by default
+    replay-tolerance: 5m             # |now − webhook-timestamp| must be ≤ this
+```
+
+> **Enabled by default.** Out of the box, `ClockSkewTimestampValidator` rejects captured deliveries
+> outside `replay-tolerance` (`5m`). Keep clocks in NTP sync and pair it with idempotent handlers (a
+> legitimate retry within the window is still a duplicate). Only set `replay-window-enabled: false`
+> when replaying historical fixtures or behind an asynchronous store-and-forward queue that does not
+> refresh `webhook-timestamp`. See [SPEC §8b](https://github.com/jinternals/webhooks/blob/main/docs/reference/SPEC.md#8b-replay-window-timestamp-freshness).
+
+| Trade-off | Window **on** (default) | Window **off** (`false`) |
+| --- | --- | --- |
+| Replay resistance | bounded to `replay-tolerance` | none — signature trusted forever |
+| Clock requirement | sender & receiver within tolerance | none |
+| Best for | production & internet-facing endpoints | offline fixture replay |
+
+---
+
+## Secret rotation
+
+You can roll a secret with **zero downtime** on both sides — no window where deliveries fail — using
+additional secrets.
+
+### Consumer side — accept old *and* new
+
+List the incoming secret under `additional-secrets`; a signature made with the primary **or** any additional
+secret verifies.
+
+```yaml
+webhooks:
+  consumer:
+    endpoints:
+      - path: /webhooks/crm
+        secret: ${CRM_SECRET_NEW}             # the one you're moving to
+        additional-secrets:
+          - ${CRM_SECRET_OLD}                 # still accepted during the window
+```
+
+### Producer side — sign with old *and* new (dual-sign)
+
+List the extra secret under the destination's `additional-secrets`; the producer **dual-signs** — it signs
+the identical payload with every secret and sends all signatures space-separated in one `webhook-signature`
+header. A receiver that trusts *either* secret verifies.
+
+```yaml
+webhooks:
+  producer:
+    destinations:
+      crm:
+        url: https://partner.example.com/webhooks/crm
+        secret: ${CRM_SECRET_NEW}
+        additional-secrets:
+          - ${CRM_SECRET_OLD}
+```
+
+### The rotation sequence
+
+```mermaid
+sequenceDiagram
+    participant P as Producer
+    participant R as Receiver
+
+    Note over P,R: Steady state — both on OLD
+    P->>R: webhook-signature: v1,OLD
+    Note over P,R: Step 1 — receiver ADDS new as additional
+    R->>R: accepts OLD or NEW
+    Note over P,R: Step 2 — producer dual-signs OLD + NEW
+    P->>R: webhook-signature: v1,OLD v1,NEW
+    Note over P,R: Step 3 — receiver promotes NEW, drops OLD
+    Note over P,R: Step 4 — producer drops OLD, signs NEW only
+    P->>R: webhook-signature: v1,NEW
+```
+
+**Text summary.** Add the new secret as an *additional* secret on the receiver first (now it accepts old or
+new), then have the producer dual-sign old+new (every delivery verifies either way), then promote new to
+primary and drop old on the receiver, and finally drop old on the producer. At no point does a valid delivery
+fail. See [SPEC §8a](https://github.com/jinternals/webhooks/blob/main/docs/reference/SPEC.md#8a-secret-source--rotation-secretprovider) / [§19a](https://github.com/jinternals/webhooks/blob/main/docs/reference/SPEC.md#19a-secret-rotation-bluegreen).
+
+| Operation | `webhook-signature` sent | Receiver accepts if it knows… |
+| --- | --- | --- |
+| Pre-rotation | `v1,OLD` | OLD |
+| During (dual-sign) | `v1,OLD v1,NEW` | OLD **or** NEW |
+| Post-rotation | `v1,NEW` | NEW |
+
+---
+
+## Destination URL guard (SSRF)
+
+On the **producer**, destinations come from trusted config, but if a URL is ever derived from less-trusted
+input you can restrict outbound deliveries to an explicit host allow-list. A blocked host fails fast, before
+any connection — a webhook delivery must never become a server-side request forgery into your own network.
+
+```yaml
+webhooks:
+  producer:
+    security:
+      allowed-hosts: [partner.example.com, billing.example.com]   # empty = no restriction (default)
+```
+
+```mermaid
+flowchart LR
+    Send["send(url, …)"] --> V{"allowed-hosts empty<br/>OR host listed?"}
+    V -- yes --> Post["POST"]
+    V -- no --> Fatal["fatal WebhookDeliveryException<br/>(no request sent)"]
+```
+
+**Text summary.** With `allowed-hosts` empty (default), any destination is permitted. When populated, only
+those exact hosts may be delivered to; anything else throws a fatal `WebhookDeliveryException` before a
+socket is opened. For stronger policies (CIDR blocks, DNS-rebind protection) replace the
+`DestinationUrlValidator` bean — see [Beans & extension points](https://github.com/jinternals/webhooks/blob/main/docs/reference/beans-and-spis.md).
+
+---
+
+## Redaction-safe logging
+
+Webhook payloads often carry PII or secrets. Two mechanisms keep them out of your logs:
+
+1. **`@Redact` on event fields.** Mark sensitive fields; `metadata.redactedEvent()` returns a string with
+   them masked, safe to log.
+
+   ```java
+   @WebhookType("contact.created")
+   public record ContactCreated(String id, @Redact String email, @Redact String ssn) { }
+   ```
+
+   ```java
+   @WebhookHandler
+   public void onCreated(ContactCreated event, WebhookMetadata metadata) {
+       log.info("received {}", metadata.redactedEvent());   // email & ssn masked
+       // NEVER log event.toString() directly — that leaks the raw fields.
+   }
+   ```
+
+2. **Signature and credential redaction in headers.** `metadata.headers()` redacts `webhook-signature`,
+   `authorization`, `proxy-authorization`, and `cookie`, and the signing secret is never placed in metadata
+   at all — so logging the header map can't leak signing or transport-auth material.
+
+```mermaid
+flowchart LR
+    Event["event with @Redact fields"] --> Red["WebhookRedactor"]
+    Red --> Safe["redactedEvent(): masked string"]
+    Headers["raw headers"] --> R2["signature & auth headers redacted"]
+    R2 --> SafeH["metadata.headers(): safe to log"]
+```
+
+**Text summary.** `@Redact` fields are masked by the `WebhookRedactor` behind `metadata.redactedEvent()`,
+and `webhook-signature` + standard auth/cookie headers are masked in `metadata.headers()`. Log those, never
+the raw event or raw headers. See [SPEC §9a](https://github.com/jinternals/webhooks/blob/main/docs/reference/SPEC.md#9a-field-level-redaction--redact) and the
+[Annotations reference](https://github.com/jinternals/webhooks/blob/main/docs/reference/annotations.md#redact).
+
+---
+
+## Security checklist
+
+| Control | Default | Recommendation |
+| --- | --- | --- |
+| Signature verification | on (`v1` HMAC / `v2a` Ed25519) | on by default; use `v2a` (Ed25519) across trust boundaries so the receiver can't forge deliveries |
+| Replay window | **on** (`5m` tolerance) | keep enabled for internet-facing endpoints, with NTP-synced clocks |
+| Secret storage | from config / `${ENV}` | inject via env or a secrets manager; never commit secrets |
+| Secret rotation | manual | use `additional-secrets` for zero-downtime rolls |
+| Body-size limit | 256 KB | lower if your events are small; blocks memory-exhaustion |
+| SSRF guard | off (no restriction) | populate `allowed-hosts` if destinations are ever semi-trusted |
+| Startup secret validation | on | leave on — fails fast instead of per-request `500`s |
+| Redaction | opt-in via `@Redact` | mark every PII/secret field; log `redactedEvent()` only |
+
+---
+
+## Related
+
+- Full protocol: [`STANDARD_WEBHOOKS.md`](https://github.com/jinternals/webhooks/blob/main/docs/reference/STANDARD_WEBHOOKS.md)
+- Status codes for each failure: [HTTP status codes](https://github.com/jinternals/webhooks/blob/main/docs/reference/http-status-codes.md)
+- Replaceable security beans: [Beans & extension points](https://github.com/jinternals/webhooks/blob/main/docs/reference/beans-and-spis.md)
+- Every security-related key: [Configuration reference](https://github.com/jinternals/webhooks/blob/main/docs/reference/configuration.md)
+
+---
+
+<!-- source: docs/guides/transport-authentication.md | https://github.com/jinternals/webhooks/blob/main/docs/guides/transport-authentication.md -->
+
+# Transport authentication (bearer tokens / OAuth2)
+
+How to authenticate the **HTTP transport** on top of the toolkit's own message signature — the producer
+attaching an `Authorization: Bearer <token>`, and the consumer requiring and validating it in front of
+the webhook endpoint. This is an **additive** layer: transport auth proves *who is calling*; the HMAC
+signature proves *the message is genuine and untampered*. Keep both.
+
+> **Runnable sample apps:** [`webhooks-sample/producer-auth-sample`](https://github.com/jinternals/webhooks/tree/main/webhooks-sample/producer-auth-sample)
+> and [`webhooks-sample/consumer-auth-sample`](https://github.com/jinternals/webhooks/tree/main/webhooks-sample/consumer-auth-sample) (plus
+> [`docker-compose.auth.yml`](https://github.com/jinternals/webhooks/blob/main/webhooks-sample/docker-compose.auth.yml)) implement both sides below
+> end-to-end with JWT bearer tokens + Standard Webhooks `v1` signatures.
+
+> For the signature itself (HMAC/Ed25519 verification, replay window, rotation, SSRF, redaction) see
+> [Verification & security](https://github.com/jinternals/webhooks/blob/main/docs/guides/verification-and-security.md). For the `WebhookTransport` SPI and the other
+> replaceable beans see [Beans & extension points](https://github.com/jinternals/webhooks/blob/main/docs/reference/beans-and-spis.md).
+
+---
+
+## Why both layers
+
+The toolkit's **own** security model is the Standard Webhooks **HMAC-SHA256 signature**: the producer signs
+`id.timestamp.payload` with the destination's shared `whsec_…` secret and the consumer verifies it. That is
+the *message-authenticity* model and it is symmetric by design.
+
+It is a separate and common requirement to also **authenticate the HTTP transport** on **both sides** — the
+producer attaching an `Authorization: Bearer <token>` (typically from an **OAuth2 client-credentials**
+grant) and the consumer requiring and validating that token in front of its endpoint. This is additive to
+the HMAC signature (transport auth authenticates the *caller*; the signature authenticates the *message*)
+and needs **no core change** to the toolkit: the producer side adds a `WebhookRequestInterceptor` bean, and
+the consumer side is a standard Spring Security resource-server chain. Both ends are shown below.
+
+---
+
+## Producer — attach the bearer token on the way out
+
+Publish a **`WebhookRequestInterceptor`** bean. It receives the fully-signed request and returns the headers
+to send — the natural seam for adding an `Authorization` header. The toolkit applies it **inside** the
+default transport chain, so you keep **all** the built-in delivery behaviour:
+
+```
+RetryingWebhookTransport → InterceptingWebhookTransport → RestClientWebhookTransport
+  (retry / backoff /          (your interceptors,            (POST + SSRF/destination
+   Retry-After / dead-letter)   e.g. the bearer token)         guard + URL redaction)
+```
+
+```java
+@Bean
+WebhookRequestInterceptor bearerTokenInterceptor(OAuth2AuthorizedClientManager clients) {
+    return (url, headers, body) -> {
+        String token = clients
+                .authorize(OAuth2AuthorizeRequest.withClientRegistrationId("webhooks").principal("webhooks").build())
+                .getAccessToken()
+                .getTokenValue();
+        var out = new LinkedHashMap<>(headers); // keep the signed webhook-* headers
+        out.put("Authorization", List.of("Bearer " + token));
+        return out;                             // return a NEW map; never mutate the input
+    };
+}
+```
+
+That is the whole change — no need to re-assemble the transport. Three properties fall out of running inside
+the chain:
+
+- **Retry and the SSRF guard still apply.** You are shaping the request, not replacing the transport, so
+  `RetryingWebhookTransport` and the `DestinationUrlValidator` are untouched.
+- **The HMAC signature is untouched.** The interceptor receives the already-signed `headers` and raw `body`;
+  returning the signed `webhook-*` headers alongside your `Authorization` keeps both protections together.
+- **Every retry re-evaluates the token.** Interceptors run per attempt, so if a short-lived token expires
+  during backoff on a retryable failure (`5xx` / `429` / timeout), the next attempt picks up a fresh one
+  automatically.
+
+Multiple interceptors compose in Spring `@Order` order (auth, tenancy, tracing headers, …), each receiving
+the previous one's output. `WebhookRequestInterceptor` is the **single** outbound-request-shaping strategy:
+propagating a trace/correlation id to the consumer uses the exact same mechanism — copy the id from the
+producer's `MDC` onto an agreed header. See
+[SPEC §9b](https://github.com/jinternals/webhooks/blob/main/docs/reference/SPEC.md#9b-correlation--trace-context-app-owned) for the end-to-end trace example,
+which the sample apps implement in full.
+
+> **Keep the `Authorization` value out of logs** — it is a bearer credential. The toolkit never logs
+> request headers, so do not add one that does.
+
+> **Do not replace `WebhookTransport` just to add a header.** A bare `@Bean WebhookTransport` lambda
+> *replaces the entire default chain* and silently drops the built-in retry **and** the SSRF/destination
+> guard. Reach for a replacement transport only when you are genuinely changing the **delivery mechanism**
+> (e.g. enqueue to SQS/Kafka and deliver from a worker); reach for a `WebhookRequestInterceptor` when you
+> are only shaping the outbound request.
+
+---
+
+## Consumer — require the bearer token on the way in
+
+A receiver that additionally requires the *sender* to present a bearer token uses standard Spring Security
+on the receiving application — a resource-server filter in front of the webhook endpoint — which is
+**orthogonal** to this toolkit, which only verifies the webhook signature once a request reaches the
+controller. The HMAC verification is not a substitute for, and does not interfere with, a Spring Security
+filter chain on the same path. The two run in sequence: the filter chain validates the OAuth2 bearer token
+first (a bad/absent token → `401` before the request ever reaches the webhook controller), then the toolkit
+verifies the HMAC signature (a bad signature → `400`).
+
+```java
+// Consumer: require a valid OAuth2 bearer token on the webhook endpoints, in front of the toolkit's
+// own HMAC verification. Scope this chain to the webhook paths so it does not touch the rest of the app.
+@Bean
+@Order(1)                                          // evaluated before the application's default chain
+SecurityFilterChain webhookResourceServer(HttpSecurity http) throws Exception {
+    http.securityMatcher("/webhooks/**")           // the webhooks.consumer.endpoints[].path prefix
+            .authorizeHttpRequests(a -> a.anyRequest().authenticated())
+            .oauth2ResourceServer(oauth2 -> oauth2.jwt(Customizer.withDefaults())) // validate the JWT
+            .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+            .csrf(AbstractHttpConfigurer::disable); // token-authenticated, non-browser POSTs
+    return http.build();
+}
+```
+
+```yaml
+# Consumer: point the resource server at the sender's authorization server for JWT validation.
+spring:
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          issuer-uri: https://auth.example.com/   # discovers the JWKS used to verify the bearer token
+```
+
+> **Order of defences on the consumer.** Transport auth (the `401` gate) and message auth (the signature
+> `400`) are independent and complementary: the bearer token proves the *caller* is allowed to POST here;
+> the HMAC signature proves the *message* was produced by the holder of the shared secret and was not
+> altered in transit. Keep both — a valid token on a tampered body still fails signature verification, and
+> a valid signature from an unauthorised caller still fails the token check.
+
+---
+
+## What about an asymmetric *message* model?
+
+Transport auth authenticates the *caller* over HTTP; for **asymmetric message signing** (so a receiver holds
+only a public key and can never forge deliveries), the toolkit ships Standard Webhooks **Ed25519 `v2a`** out of
+the box — configure a `whsk_` private key on the producer and the matching `whpk_` public key (plus shared
+`endpoint-id`) on the consumer; see
+[Verification & security → asymmetric signatures](https://github.com/jinternals/webhooks/blob/main/docs/guides/verification-and-security.md#asymmetric-signatures-ed25519-v2a).
+For custom message schemes (such as JWS), replace the `WebhookSigner` / `WebhookVerifier` SPI beans — see
+[Beans & extension points](https://github.com/jinternals/webhooks/blob/main/docs/reference/beans-and-spis.md).
+
+---
+
+<!-- source: docs/guides/reliability.md | https://github.com/jinternals/webhooks/blob/main/docs/guides/reliability.md -->
+
+# Reliability
+
+How the toolkit handles failure without storing anything: in-process retry with exponential backoff,
+honoring `Retry-After`, the sync-vs-async handler trade-off, and the dead-letter hooks that let you capture
+what the toolkit deliberately won't persist.
+
+> The guiding constraint is **no storage** (see [Architecture → no-storage design](https://github.com/jinternals/webhooks/blob/main/docs/architecture.md#the-no-storage-design)).
+> Everything here is in-memory and bounded; durable retry is your responsibility, and the toolkit gives you
+> the hooks to build it.
+
+---
+
+## Producer retry & backoff
+
+A `@WebhookClient` call delivers synchronously, retrying **transient** failures in-process before giving up.
+
+```mermaid
+flowchart TD
+    Send["send() attempt N"] --> Resp{"result"}
+    Resp -- "2xx" --> Done["return (delivered)"]
+    Resp -- "fatal 4xx (≠429)" --> Fatal["throw immediately — never retried"]
+    Resp -- "retryable: 5xx / 429 / transport" --> Left{"attempts left?"}
+    Left -- no --> Exhaust["throw last exception (exhausted)"]
+    Left -- yes --> Back["wait: backoff (honors Retry-After)"]
+    Back --> Send
+```
+
+**Text summary.** A `2xx` succeeds. A `3xx` redirect (`Redirect.NEVER`) or fatal `4xx` (anything but `429`)
+throws at once and is never retried. A retryable failure — `5xx`, `429`, or a transport error (timeout,
+connection refused) — is retried after a backoff until `max-attempts` is reached, then the last exception is
+thrown. The wait is a bounded `Thread.sleep` on the calling thread; nothing is queued or spooled.
+
+### Backoff formula
+
+The wait before attempt *n* is exponential with jitter, capped at `max-backoff`:
+
+```
+base   = min(initial-backoff · 2^(n-2), max-backoff)      # n≥2
+wait   = uniform( base · (1 − jitter), base )             # jitter randomizes downward
+```
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `max-attempts` | `3` | total attempts incl. the first; `1` disables retry |
+| `initial-backoff` | `500ms` | wait before the 2nd attempt; doubles each further attempt |
+| `max-backoff` | `5s` | ceiling on any single wait (also the `Retry-After` clamp) |
+| `jitter` | `0.5` | fraction of each wait randomized downward, to avoid retry storms |
+
+**Worked example** (defaults, no `Retry-After`): attempt 1 fails → wait ≈ `[250ms, 500ms]` → attempt 2 fails
+→ wait ≈ `[500ms, 1000ms]` → attempt 3 fails → throw. Three attempts, two backoffs.
+
+```yaml
+webhooks:
+  producer:
+    retry:
+      max-attempts: 3
+      initial-backoff: 500ms
+      max-backoff: 5s
+      jitter: 0.5
+```
+
+---
+
+## Honoring `Retry-After`
+
+When a retryable response (`429` / `503`) carries a `Retry-After` header, the producer uses it as a **backoff
+floor**: the next wait is `max(exponential, Retry-After)`, with `Retry-After` itself clamped to `max-backoff`
+so an over-eager server can never push a wait past the ceiling.
+
+```mermaid
+sequenceDiagram
+    participant R as RetryingWebhookTransport
+    participant D as Destination
+
+    R->>D: POST (attempt N)
+    D-->>R: 503 Retry-After: 2
+    R->>R: next wait = max(exp=500ms, 2000ms) = 2000ms
+    R->>R: clamp to max-backoff (5s) → 2000ms
+    R->>R: sleep(2000ms)
+    R->>D: POST (attempt N+1)
+```
+
+**Text summary.** The base transport parses `Retry-After` (both the delta-seconds and HTTP-date forms) onto
+`WebhookDeliveryException.getRetryAfter()`; the retrying layer takes `max(exponential, Retry-After)`, clamps
+to `max-backoff`, and sleeps that long. It only ever *raises* a wait, never lowers it, so it is always safe —
+there is no flag to disable it.
+
+| Server response | Exponential | `Retry-After` (clamped) | Effective wait |
+| --- | --- | --- | --- |
+| `503`, no header | 500ms | — | **500ms** |
+| `503 Retry-After: 2` | 500ms | 2000ms | **2000ms** (floor wins) |
+| `429 Retry-After: 0` | 500ms | 0ms | **500ms** (floor below exp) |
+| `503 Retry-After: 3600` | 500ms | 5000ms (clamped) | **5000ms** (ceiling) |
+
+Both RFC 7231 header forms are parsed (in `RestClientWebhookTransport.parseRetryAfter`), with anything
+unusable falling back to pure exponential backoff:
+
+| Header value | Interpreted as | Notes |
+| --- | --- | --- |
+| `Retry-After: 120` | `Duration.ofSeconds(120)` | delta-seconds — the common form |
+| `Retry-After: -5` | `Duration.ZERO` | a negative delta clamps to zero (never a negative sleep) |
+| `Retry-After: Wed, 21 Oct 2015 07:28:00 GMT` | `date − now`, or `ZERO` if past | RFC 1123 HTTP-date |
+| `Retry-After: soon` | ignored | unparseable → pure exponential backoff |
+| *(absent)* | ignored | pure exponential backoff |
+
+---
+
+## Sync vs async handling
+
+On the **consumer**, how your `@WebhookHandler` runs changes what a `2xx` *means*.
+
+```mermaid
+flowchart TD
+    Recv["verified delivery"] --> Mode{"handler.mode"}
+    Mode -- sync --> Inline["run handler inline"]
+    Inline --> SOk{"handler OK?"}
+    SOk -- yes --> S204["204 — processed"]
+    SOk -- no --> S500["5xx — sender retries"]
+    Mode -- async --> Queue["submit to bounded pool"]
+    Queue --> A204["204 immediately — accepted"]
+    A204 --> Later["handler runs later"]
+    Later --> AOk{"handler OK?"}
+    AOk -- yes --> ADone["done (sender already got 204)"]
+    AOk -- no --> Hook["HandlerFailureListener (error already hidden)"]
+```
+
+**Text summary.** In `sync` mode the handler runs inline: success returns `204` ("processed"), a thrown
+handler becomes a `5xx` the sender retries. In `async` mode the controller returns `204` ("accepted")
+*before* the handler runs on a bounded pool; a later failure can't change the already-sent `204`, so it is
+logged at `ERROR` and routed to the `HandlerFailureListener`.
+
+| | `sync` (default) | `async` |
+| --- | --- | --- |
+| `2xx` means | **processed** | **accepted** (not yet processed) |
+| Slow handler | holds the sender's connection | returns fast, runs off-thread |
+| Handler throws | `5xx` → sender retries | `204` already sent → `HandlerFailureListener` |
+| Crash before handler runs | delivery not acked (sender retries) | **delivery lost** (was already acked) |
+| Use when | handlers are fast; you want sender-retry durability | handlers are slow and sender timeout is tight |
+
+```yaml
+webhooks:
+  consumer:
+    handler:
+      mode: sync           # or: async
+      core-pool-size: 4    # async only
+      max-pool-size: 16
+      queue-capacity: 1000 # full queue → CallerRunsPolicy back-pressure
+      timeout: 30s         # async per-handler timeout → interrupt + onHandlerTimeout
+```
+
+> **Prefer `sync` unless you have a reason not to.** It makes the sender's retry your durability mechanism:
+> if you can't process it, you don't ack it, and the sender tries again. `async` trades that away for latency
+> — a crash after the `204` but before the handler drops the delivery.
+
+---
+
+## Dead-letter failure hooks
+
+The toolkit stores nothing, but it never lets a failure vanish. Two **no-op-by-default** listener SPIs give
+you one place to capture a failure — persist, alert, or enqueue for replay. Both are
+`@ConditionalOnMissingBean`, so publishing your own `@Bean` replaces the no-op.
+
+| Hook | Side | Fires when |
+| --- | --- | --- |
+| `WebhookDeliveryListener` | Producer | an outbound delivery is **abandoned** — fatal `4xx`, or retries exhausted |
+| `HandlerFailureListener` | Consumer | an **async** handler throws or times out (the `204` already hid it) |
+
+### Producer hook — `WebhookDeliveryListener`
+
+```mermaid
+flowchart TD
+    S["send() attempt N"] --> R{"response?"}
+    R -- "2xx" --> OK["return"]
+    R -- "fatal 4xx" --> AB1["abandon: reason=FATAL, attempts=N"]
+    R -- "retryable" --> M{"attempt == max?"}
+    M -- no --> W["backoff → retry"]
+    W --> S
+    M -- yes --> AB2["abandon: reason=EXHAUSTED, attempts=max"]
+    AB1 --> L["onDeliveryFailed(DeliveryFailure)"]
+    AB2 --> L
+    L --> RT["rethrow to caller"]
+```
+
+**Text summary.** A fatal `4xx` abandons immediately (`reason=FATAL`, `attempts=1`); a retryable failure
+retries to `max-attempts` then abandons (`reason=EXHAUSTED`). Either way `onDeliveryFailed` fires **once**
+with a `DeliveryFailure` carrying the send-ready signed request, the attempt count, and the last cause — then
+the exception is rethrown.
+
+```java
+@Bean
+WebhookDeliveryListener deadLetter(MyDeadLetterStore store) {
+    return failure -> store.save(failure.url(), failure.headers(), failure.body(),
+                                 failure.attempts(), failure.cause());   // send-ready → replayable
+}
+```
+
+| Operation | `DeliveryFailure` fields |
+| --- | --- |
+| Destination returns a fatal `4xx` (e.g. `404`) | `reason = FATAL`, `attempts = 1` |
+| Destination returns `503` until `max-attempts` spent | `reason = EXHAUSTED`, `attempts = max-attempts` |
+
+### Consumer hook — `HandlerFailureListener`
+
+In `sync` mode a thrown handler becomes the non-`2xx` the sender retries on — nothing is hidden. In `async`
+mode the `204` was already sent, so a failure would otherwise be invisible; the executor logs it at `ERROR`
+**and** routes it here.
+
+| Operation | Hook method |
+| --- | --- |
+| `async` handler throws | `onHandlerFailed(type, cause)` |
+| `async` handler exceeds `timeout` | `onHandlerTimeout(type)` |
+
+### Isolation guarantee
+
+Both hooks are isolated: a listener that itself throws is caught and logged and **cannot** change the
+outcome — the producer still rethrows, the async executor still moves on. A down dead-letter sink never turns
+one failure into two.
+
+---
+
+## Building durable delivery on top
+
+The toolkit's retry is in-process and bounded; for delivery that survives a receiver outage beyond the
+sender's retry budget, plug durability in behind the hooks:
+
+```mermaid
+flowchart LR
+    App["client.send()"] --> RT["RetryingWebhookTransport"]
+    RT -- "abandoned" --> Hook["WebhookDeliveryListener"]
+    Hook --> Q[("your queue / outbox")]
+    Q --> Worker["your redelivery worker"]
+    Worker -- "replay send-ready request" --> Dest["destination"]
+```
+
+**Text summary.** Let the in-process retry handle transient blips; capture abandons via
+`WebhookDeliveryListener` into your own queue/outbox, and run your own worker to replay — or replace
+`WebhookTransport` on the producer **and** persist verified events to a durable inbox before returning `204`
+on the consumer for **end-to-end zero webhook loss** (remembering to refresh `webhook-timestamp` and
+`webhook-signature` on delayed retries so the consumer's `5m` replay window accepts them!). A complete
+runnable NATS JetStream implementation for both producer and consumer is documented in
+**[Zero-webhook-loss queueing](https://github.com/jinternals/webhooks/blob/main/docs/guides/zero-loss-queueing.md)** (`producer-nats-sample` + `consumer-nats-sample`).
+See the [Runbook](https://github.com/jinternals/webhooks/blob/main/docs/operations/runbook.md) for operational patterns.
+
+---
+
+## Related
+
+- Where retry sits in the pipeline → [Architecture](https://github.com/jinternals/webhooks/blob/main/docs/architecture.md#producer-the-send-pipeline)
+- Design rationale → [SPEC §20.6](https://github.com/jinternals/webhooks/blob/main/docs/reference/SPEC.md#206-spec-alignment-backlog)
+- Producer/handler config keys → [Configuration reference](https://github.com/jinternals/webhooks/blob/main/docs/reference/configuration.md)
+- Replacing the transport → [Beans & extension points](https://github.com/jinternals/webhooks/blob/main/docs/reference/beans-and-spis.md)
+
+---
+
+<!-- source: docs/guides/zero-loss-queueing.md | https://github.com/jinternals/webhooks/blob/main/docs/guides/zero-loss-queueing.md -->
+
+# Zero-webhook-loss queueing (NATS JetStream)
+
+The core Webhooks Toolkit libraries hold **no storage** by design — they stay lightweight, stateless, and
+dependency-free. When your business requires **zero webhook loss** across JVM restarts, downstream database
+outages, and multi-hour receiver downtime, you layer a durable broker behind the toolkit's SPIs on **both**
+sides.
+
+A complete, runnable implementation using **NATS JetStream** and **NATS KeyValue** lives in
+[`webhooks-sample/producer-nats-sample`](https://github.com/jinternals/webhooks/tree/main/webhooks-sample/producer-nats-sample) and
+[`webhooks-sample/consumer-nats-sample`](https://github.com/jinternals/webhooks/tree/main/webhooks-sample/consumer-nats-sample) (with
+[`docker-compose.nats.yml`](https://github.com/jinternals/webhooks/blob/main/webhooks-sample/docker-compose.nats.yml)).
+
+---
+
+## End-to-end architecture
+
+```mermaid
+flowchart LR
+    subgraph Producer["Producer (producer-nats-sample)"]
+        App["@WebhookClient"] --> T["NatsJetStreamWebhookTransport<br/>(PublishAck + Nats-Msg-Id)"]
+        T --> Out[("NATS JetStream<br/>WEBHOOKS_OUTBOUND")]
+        Out --> Relay["NatsOutboundRelayWorker<br/>(fresh timestamp + signature per attempt)"]
+        Relay -. "fatal 4xx / maxDeliver" .-> OutDLQ[("WEBHOOKS_OUTBOUND_DLQ<br/>+ WebhookDeliveryListener")]
+    end
+
+    Relay -->|"HTTPS POST"| Verify
+
+    subgraph Consumer["Consumer (consumer-nats-sample)"]
+        Verify["Verify signature + 5m replay window"] --> KV{"NatsKvIdempotencyGuard<br/>(NATS KV CAS)"}
+        KV -- "new" --> H["@WebhookHandler (sync)<br/>publish + await PublishAck"]
+        H --> In[("NATS JetStream<br/>WEBHOOKS_INBOUND")]
+        H --> Ack204["204 No Content"]
+        In --> Worker["NatsInboundWorker<br/>(ackSync / nakWithDelay)"]
+        Worker --> Domain["Business logic / DB"]
+        Worker -. "maxDeliver exhausted" .-> InDLQ[("WEBHOOKS_INBOUND_DLQ<br/>+ HandlerFailureListener")]
+    end
+```
+
+**Text summary.** Neither side acknowledges work while it lives only in volatile memory:
+
+1. **Producer:** `@WebhookClient` calls `NatsJetStreamWebhookTransport` (`WebhookTransport` SPI), which
+   persists `(url, webhookId, body, traceId)` to `WEBHOOKS_OUTBOUND` with `Nats-Msg-Id = webhook-id` and
+   returns only after NATS confirms `PublishAck`. `NatsOutboundRelayWorker` pulls messages, computes a
+   **fresh `webhook-timestamp` and `webhook-signature` on every attempt**, and POSTs to the destination.
+2. **Consumer:** Runs in `sync` HTTP mode (`webhooks.consumer.handler.mode: sync`). After signature + replay
+   verification and distributed `NatsKvIdempotencyGuard` reservation, `@WebhookHandler` persists the event to
+   `WEBHOOKS_INBOUND` and awaits `PublishAck` **before** HTTP `204` is returned. `NatsInboundWorker` then
+   drains `WEBHOOKS_INBOUND` at downstream speed with explicit `ackSync` / `nakWithDelay`.
+
+---
+
+## Why naive request replay fails the 5-minute replay window
+
+A subtle pitfall in queued webhook producers is persisting the initial `webhook-timestamp` and
+`webhook-signature` headers and replaying them verbatim hours later:
+
+- Standard Webhooks consumers enforce `|now − webhook-timestamp| ≤ 5m` (`replay-window-enabled=true` by
+  default).
+- If a receiver is down for 20 minutes and your relay replays the original headers, the receiver **rejects the
+  delivery with `400 Bad Request` (`reason=timestamp`)** — turning a recoverable outage into a permanent
+  dead-letter!
+
+### The Standard Webhooks rule (and how `NatsOutboundRelayWorker` implements it)
+
+Per the Standard Webhooks specification:
+
+| Field | Across delayed retries | Why |
+| --- | --- | --- |
+| `webhook-id` header | **Unchanged** | Stable idempotency key so the receiver deduplicates retries. |
+| JSON envelope `timestamp` (`body`) | **Unchanged** | Records when the business event originally occurred. |
+| `webhook-timestamp` header | **Refreshed per attempt** | Proves *this* delivery attempt is fresh (`≤ 5m`). |
+| `webhook-signature` header | **Re-computed per attempt** | Signs `webhook-id.fresh_timestamp.body` with the destination's current secret(s). |
+
+`NatsJetStreamWebhookTransport` stores `(url, webhookId, body, traceId)` without freezing the signature. Each
+time `NatsOutboundRelayWorker` pulls a message from `WEBHOOKS_OUTBOUND`, it reads `clock.instant()` and signs
+afresh via `WebhookSigner` + `@Qualifier("destinationSecretProvider") SecretProvider<Destination>`.
+
+---
+
+## Consumer zero-loss contract: why `handler.mode: sync` + JetStream inbox beats `async`
+
+Built-in `handler.mode: async` uses an in-JVM `ThreadPoolExecutor`: it returns `204` immediately, so a JVM
+crash before the queued `Runnable` executes loses that delivery.
+
+To get fast `204` responses **and** zero loss on the consumer:
+
+1. **Keep `webhooks.consumer.handler.mode: sync` (the default).**
+2. **Plug in `NatsKvIdempotencyGuard` (`IdempotencyGuard` SPI)** over a NATS JetStream `KeyValue` bucket:
+   - `tryBegin(webhookId)` performs an atomic `kv.create(key, "in-flight")` (CAS on revision `0`).
+   - `markProcessed(webhookId)` writes `"processed"` (retained for the bucket's `24h` TTL).
+   - `release(webhookId)` calls `kv.delete(key)` if `@WebhookHandler` throws!
+3. **Make `@WebhookHandler` publish to `WEBHOOKS_INBOUND` and await `PublishAck`:**
+   - Sub-millisecond broker write — keeps HTTP latency tiny so the sender never times out.
+   - If NATS is unreachable, `@WebhookHandler` throws → `WebhookReceivePipeline` calls
+     `idempotencyGuard.release(webhookId)` and returns `500` → the producer's NATS relay retries later with
+     zero loss.
+   - Once `PublishAck` succeeds, `204` is returned and `NatsInboundWorker` processes business logic with
+     bounded retries (`nakWithDelay`) and `WEBHOOKS_INBOUND_DLQ` fallback.
+
+```mermaid
+sequenceDiagram
+    participant R as Producer Relay
+    participant C as Consumer HTTP (sync)
+    participant KV as NATS KV (Idempotency)
+    participant JS as NATS WEBHOOKS_INBOUND
+    participant W as Consumer Worker
+
+    R->>C: POST /webhooks/crm (fresh timestamp + sig)
+    C->>C: verify signature + 5m replay window
+    C->>KV: create(webhook-id, "in-flight")
+    C->>JS: publish(event, Nats-Msg-Id=webhook-id)
+    alt NATS publish fails
+        C->>KV: delete(webhook-id) [release]
+        C-->>R: 500 Internal Server Error
+        R->>R: nakWithDelay → retry later (0 loss)
+    else PublishAck received
+        C->>KV: put(webhook-id, "processed")
+        C-->>R: 204 No Content
+        R->>R: ackSync outbound message
+        JS->>W: pull message
+        W->>W: run business / DB logic → ackSync
+    end
+```
+
+---
+
+## Multi-instance horizontal scaling (N producers × M consumers)
+
+Both `producer-nats-sample` and `consumer-nats-sample` are designed to run **multiple instances
+concurrently** behind load balancers with zero race conditions or dropped deliveries:
+
+1. **Race-free stream & KV bootstrap:** Stream (`addStream` / `updateStream`) and KeyValue (`create` /
+   `update`) provisioning handle concurrent cold-start races across pods starting at the same instant, with
+   configurable `sample.nats.replicas` (`1` locally; set to `3` on a 3-node HA NATS JetStream cluster).
+2. **Per-virtual-thread pull subscriptions (`fetch(1)`):** Every worker virtual thread owns its own
+   `JetStreamSubscription` handle bound to the shared durable pull consumer (`webhooks-outbound-relay` on
+   producers, `webhooks-inbound-worker` on consumers) and fetches **one message at a time** with
+   `ackWait = 60s` (`> connectTimeout + readTimeout`), preventing head-of-line `ackWait` starvation across
+   sibling pods when one destination or handler is slow.
+3. **Crash-safe cross-instance NATS KV idempotency (`NatsKvIdempotencyGuard`):**
+   - `"processed"` → returns `false` (`204` duplicate suppressed across all consumer pods).
+   - Active `"in-flight"` (`age ≤ in-flight-lease`, default `30s`) → returns a retryable `500` *without*
+     releasing the active pod's reservation, so the producer's NATS relay backs off (`nakWithDelay`) rather
+     than receiving a premature `204`.
+   - Expired `"in-flight"` (`age > in-flight-lease`, e.g. sibling pod killed with `SIGKILL`/`OOMKilled`
+     before `PublishAck`) → atomically reclaims the lease via optimistic CAS
+     `kv.update(key, "in-flight", entry.getRevision())` so **only one surviving pod wins** and persists the
+     event to `WEBHOOKS_INBOUND`.
+4. **Idempotent downstream projection:** `ContactProjectionService` upserts by `webhookId` (modeling SQL
+   `INSERT … ON CONFLICT DO NOTHING`) so even a worker crash between the DB commit and `msg.ackSync` is a
+   no-op when JetStream redelivers to another worker pod.
+
+---
+
+## Is event ordering preserved?
+
+**No — strict FIFO ordering is not preserved by default**, for two reasons:
+
+1. **Parallel workers & pods:** `NatsOutboundRelayWorker` and `NatsInboundWorker` run multiple concurrent
+   virtual threads (`worker-concurrency: 4`) across multiple instances. If Event A (`contact.created`) and
+   Event B (`contact.updated`) are pulled by two workers simultaneously, Event B can finish first.
+2. **Per-message retry backoff (`nakWithDelay`):** If Event A hits a transient `503` or DB lock and is
+   delayed via `nakWithDelay(2s)` while Event B succeeds on its first attempt, Event B completes ahead of
+   Event A — matching standard HTTP webhook semantics (Standard Webhooks makes no ordering guarantee across
+   deliveries).
+
+### How to handle ordering when your domain needs it
+
+- **Recommended — make handlers order-tolerant:** Compare the envelope occurrence timestamp
+  (`metadata.eventTimestamp()`) or an entity `version` in your SQL update
+  (`UPDATE contacts SET … WHERE id = :id AND updated_at < :eventTimestamp`) so a delayed older event never
+  overwrites newer state.
+- **Strict per-entity ordering in NATS JetStream:** Partition subjects by entity key
+  (`webhooks.inbound.<shard>`, where `shard = Math.floorMod(entityId.hashCode(), shardCount)`) and bind one
+  durable consumer per shard with `maxAckPending = 1` (`worker-concurrency = 1` per shard). NATS JetStream
+  will then hold back event `N+1` for that shard until event `N` is `ack`ed (trading away availability for
+  that shard whenever a single message retries).
+
+---
+
+## Running the zero-loss NATS stack
+
+```bash
+# 1) Install the toolkit starters locally (from repository root)
+mvn -pl webhooks-consumer-starter,webhooks-producer-starter -am install -DskipTests
+
+# 2) Start NATS JetStream + producer-nats-sample (:9092) + consumer-nats-sample (:9093)
+cd webhooks-sample
+docker compose -f docker-compose.nats.yml up --build -d
+
+# 3) Publish an event (persisted to WEBHOOKS_OUTBOUND -> relayed -> persisted to WEBHOOKS_INBOUND -> handled)
+curl -i -X POST http://localhost:9092/publish/contact-created \
+  -H 'content-type: application/json' \
+  -d '{"id":"c-1","fullName":"Ada Lovelace","email":"ada@example.com"}'
+
+# Or run the automated end-to-end assertion script:
+./integration-test-nats.sh
+```
+
+---
+
+## Related
+
+- In-process retry, `Retry-After`, and dead-letter listeners → [Reliability](https://github.com/jinternals/webhooks/blob/main/docs/guides/reliability.md)
+- All replaceable SPIs → [Beans & extension points](https://github.com/jinternals/webhooks/blob/main/docs/reference/beans-and-spis.md)
+- Operational runbook & alerts → [Runbook](https://github.com/jinternals/webhooks/blob/main/docs/operations/runbook.md)
+- Sample overview → [`webhooks-sample/README.md`](https://github.com/jinternals/webhooks/blob/main/webhooks-sample/README.md)
+
+---
+
+<!-- source: docs/guides/observability.md | https://github.com/jinternals/webhooks/blob/main/docs/guides/observability.md -->
+
+# Observability
+
+How to see what the toolkit is doing in production: structured logging with app-owned `webhook-id`
+correlation, delivery/event lag, opt-in Micrometer metrics, and tracing. Everything here is **no-storage**
+— it exposes signals, it doesn't retain data.
+
+> For the observation on/off switches and the full design rationale, see
+> [SPEC §13](https://github.com/jinternals/webhooks/blob/main/docs/reference/SPEC.md#13-observability).
+
+---
+
+## The three signals
+
+```mermaid
+flowchart LR
+    In["verified delivery"] --> Log["structured log<br/>(correlation + lags)"]
+    In --> Met["metrics<br/>(counters + timers, opt-in)"]
+    In --> Trace["tracing<br/>(observation spans)"]
+    Log --> Ops["your log aggregator"]
+    Met --> Prom["your metrics backend"]
+    Trace --> APM["your tracing backend"]
+```
+
+**Text summary.** Each verified delivery produces a correlated, lag-annotated log line; opt-in Micrometer
+meters (when a registry is present); and observation spans for tracing. All three flow to your existing
+backends — the toolkit emits, your platform stores.
+
+---
+
+## `webhook-id` correlation (app-owned)
+
+The stable `webhook-id` — the id a sender quotes in support tickets, constant across its retries — is the
+right key to correlate the whole delivery history of one event. The toolkit surfaces it on
+`WebhookMetadata.webhookId()` for every handler, but it **writes nothing to the SLF4J `MDC` itself**:
+correlation and log context are the application's concern
+(see [SPEC §9b](https://github.com/jinternals/webhooks/blob/main/docs/reference/SPEC.md#9b-correlation--trace-context-app-owned)). This keeps a clean
+ownership boundary — the toolkit owns the protocol, the app owns observability — and avoids fighting
+whatever tracing bridge or logging convention you already run.
+
+To correlate every line of a delivery (including the verification-*failure* line you most want to trace),
+bind the `webhook-id` in a servlet filter that runs *before* the webhook controller, and clear it in a
+`finally`:
+
+```mermaid
+sequenceDiagram
+    participant F as App servlet filter
+    participant MDC as SLF4J MDC
+    participant C as Webhook controller
+
+    F->>MDC: put("webhook.id", header) — BEFORE the controller
+    F->>C: chain.doFilter(...)
+    C->>C: received / verified / failure lines — all carry webhook.id
+    F->>MDC: remove("webhook.id") in finally
+```
+
+**Text summary.** The application binds the id first, so the received line, any failure line, and the
+verified line all carry it; the filter's `finally` removes it so the key never leaks onto an unrelated
+request on a pooled thread. The toolkit then propagates this `MDC` across the async handler hop, so the
+handler's own log lines stay correlated too. A full, runnable filter lives in the sample consumer app.
+
+Read the id from the `webhook-id` header in the filter, then add the key to your log pattern:
+
+```properties
+logging.pattern.level: "%5p [webhook.id=%X{webhook.id}]"
+```
+
+Every line then renders as e.g. `INFO  [webhook.id=msg_corr_42] …`.
+
+---
+
+## Delivery lag & event lag
+
+After verification, the consumer logs **one** line with two latencies computed from data already in hand — no
+round-trips, no storage:
+
+| Lag | Formula | Meaning |
+| --- | --- | --- |
+| `deliveryLag` | `now − webhook-timestamp` | age of **this attempt**; grows with the sender's retries |
+| `eventLag` | `now − body.timestamp` | age of the **underlying event**; `n/a` if the body carried no timestamp |
+
+```mermaid
+flowchart TD
+    A["verified delivery"] --> B["deliveryLag = now − webhook-timestamp"]
+    A --> C{"body has top-level<br/>timestamp?"}
+    C -- yes --> D["eventLag = now − body.timestamp"]
+    C -- no --> E["eventLag = n/a"]
+    B --> F["log.info: Webhook verified type=… deliveryLag=…ms eventLag=…"]
+    D --> F
+    E --> F
+```
+
+**Text summary.** `deliveryLag` is present whenever the request carried a valid `webhook-timestamp` header (mandatory when verification is enabled; `n/a` if omitted while verification is disabled); `eventLag` is
+computed from the optional envelope-level `timestamp`, or reported as `n/a`. They differ when a sender retries
+(new delivery timestamp) an old event (unchanged body timestamp) — separating *transport* delay from *event*
+staleness.
+
+**Example log line:**
+
+```
+INFO  [webhook.id=msg_lag_1] Webhook verified type=invoice.paid deliveryLag=3000ms eventLag=...
+```
+
+The same two values are available to your handler via `WebhookMetadata`:
+
+```java
+@WebhookHandler
+public void onPaid(InvoicePaid event, WebhookMetadata metadata) {
+    metadata.deliveryLag().ifPresent(lag -> log.info("attempt was {}ms old", lag.toMillis()));
+    metadata.eventLag().ifPresent(lag -> log.info("event was {}ms old", lag.toMillis()));
+}
+```
+
+---
+
+## Opt-in metrics
+
+When the host provides a Micrometer `MeterRegistry` (e.g. via `spring-boot-starter-actuator`), the toolkit
+emits the receive-path meters below. With **no** registry it emits nothing — a no-op `WebhookMetrics` keeps
+the hot path zero-cost.
+
+| Operation on the receive path | Meter | Type | Tags | Example Prometheus sample |
+| --- | --- | --- | --- | --- |
+| A verified webhook accepted | `webhook.received` | counter | `type` | `webhook_received_total{type="invoice.paid"} 42` |
+| Verification failed | `webhook.verification.failed` | counter | `reason` | `webhook_verification_failed_total{reason="signature"} 3` |
+| A handler ran | `webhook.handle.duration` | timer | `type` | `webhook_handle_duration_seconds_max{type="invoice.paid"} 0.031` |
+| Delivery lag observed | `webhook.delivery.lag` | distribution summary (ms) | — | `webhook_delivery_lag_max 84.0` |
+| Event lag observed | `webhook.event.lag` | distribution summary (ms) | — | `webhook_event_lag_max 1203.0` |
+
+The `reason` tag is a fixed, **low-cardinality** vocabulary, so the registry never sees unbounded tags:
+`missing-headers`, `timestamp`, `no-secret`, `signature`, `other`.
+
+### Bean selection — immune to autoconfig ordering
+
+```mermaid
+flowchart TD
+    Start["Consumer auto-configuration"] --> Q1{"micrometer-core<br/>on classpath?"}
+    Q1 -- no --> NoOp1["NoOpWebhookMetrics"]
+    Q1 -- "yes (@ConditionalOnClass)" --> Cfg["nested MetricsConfiguration"]
+    Cfg --> Q2{"ObjectProvider&lt;MeterRegistry&gt;<br/>.getIfAvailable() != null?"}
+    Q2 -- yes --> Mic["MicrometerWebhookMetrics(registry)"]
+    Q2 -- no --> NoOp2["NoOpWebhookMetrics"]
+    Host["Host @Bean WebhookMetrics"] -. "@ConditionalOnMissingBean wins" .-> Override["host impl"]
+```
+
+**Text summary.** If `micrometer-core` is absent, the no-op bean is used and the meter code never loads. If
+present, the nested `MetricsConfiguration` resolves the registry *when the bean is built* (after every
+`MeterRegistry` is registered) and picks Micrometer if one exists, else the no-op. A host `@Bean
+WebhookMetrics` overrides both. This ordering-immunity is why the sample's metric-delta assertions pass.
+
+To target any backend, publish your own:
+
+```java
+@Bean
+WebhookMetrics webhookMetrics(MyBackend backend) {
+    return new MyWebhookMetrics(backend);
+}
+```
+
+---
+
+## Tracing & observations
+
+Both sides wrap their hot path in Micrometer **observations**, so when the host has tracing configured
+(Micrometer Tracing + an exporter), each receive and send becomes a span with a `traceId`. The toolkit
+does not read or write that `traceId` itself — propagating it into your logs, or across the
+producer→consumer boundary, is the application's concern
+(see [SPEC §9b](https://github.com/jinternals/webhooks/blob/main/docs/reference/SPEC.md#9b-correlation--trace-context-app-owned) and the end-to-end example
+in the sample apps). Toggle the observations per-side:
+
+```yaml
+management:
+  observations:
+    enable:
+      webhook.receive: false   # disable consumer receive metrics + spans
+      webhook.send: false      # disable producer send metrics + spans
+# Disable all observations:
+# management.observations.enable.all: false
+```
+
+See [SPEC §13](https://github.com/jinternals/webhooks/blob/main/docs/reference/SPEC.md#13-observability) for the full observation design.
+
+---
+
+## What to monitor
+
+| Signal | Watch for | Likely meaning |
+| --- | --- | --- |
+| `webhook_verification_failed_total{reason="signature"}` rising | misconfigured secret, or an attacker | check rotation state / the sender's secret |
+| `webhook_verification_failed_total{reason="timestamp"}` rising | clock skew, or replayed captures | check NTP; confirm replay-window tolerance |
+| `webhook_delivery_lag` high | sender is retrying heavily, or you're slow to accept | check receiver throughput / sender health |
+| `webhook_handle_duration` high (async) | handlers slow; queue may be filling | scale handlers; watch `CallerRunsPolicy` back-pressure |
+| Producer `WebhookDeliveryException` rate | destinations failing | check destination health; inspect dead-letter hook output |
+
+See the [Runbook](https://github.com/jinternals/webhooks/blob/main/docs/operations/runbook.md) for alert thresholds and response.
+
+---
+
+## Related
+
+- Design rationale → [SPEC §20.6](https://github.com/jinternals/webhooks/blob/main/docs/reference/SPEC.md#206-spec-alignment-backlog)
+- Metadata fields available to handlers → [Annotations → @WebhookHandler](https://github.com/jinternals/webhooks/blob/main/docs/reference/annotations.md#webhookhandler)
+- Operational alerting → [Runbook](https://github.com/jinternals/webhooks/blob/main/docs/operations/runbook.md)
+
+---
+
+<!-- source: docs/reference/configuration.md | https://github.com/jinternals/webhooks/blob/main/docs/reference/configuration.md -->
+
+# Configuration reference
+
+Every `webhooks.*` property, with its type and default. The consumer binds `webhooks.consumer.*`; the
+producer binds `webhooks.producer.*`. The two are independent — configure only the side(s) you depend on.
+
+> Durations accept Spring's syntax (`500ms`, `5s`, `5m`). Sizes accept `DataSize` syntax (`256KB`, `1MB`).
+> `${ENV}` placeholders resolve from the environment — keep secrets out of committed config.
+
+---
+
+## Consumer (`webhooks.consumer`)
+
+### Top-level
+
+| Property | Type | Default | Description |
+| --- | --- | --- | --- |
+| `@WebhookType` discovery | — | *(auto)* | Discovered automatically by scanning the host app's `@SpringBootApplication` package(s); override with a custom `@Bean WebhookTypeRegistry`. |
+| `unknown-type-policy` | `ack-and-ignore` \| `reject` | `ack-and-ignore` | What to do when a `type` has no matching `@WebhookType` class, or is outside an endpoint's allow-list. `ack-and-ignore` returns `204`; `reject` returns `400`. |
+| `in-memory-idempotency` | boolean | `false` | Best-effort, per-instance in-memory dedupe on `webhook-id`. Lossy on restart. |
+| `in-memory-idempotency-max-size` | int | `100000` | Hard cap on retained ids (size-capped LRU); the oldest are evicted when full, so a flood of unique ids can't exhaust memory. |
+| `max-body-size` | DataSize | `256KB` | Inbound body ceiling. A larger body is rejected `413` **before** verification, bounding memory/thread use. |
+| `signature-verification-enabled` | boolean | `true` | Verify the `webhook-signature` of every inbound request. **On by default.** Set `false` to accept all requests unsigned (wires the no-op verifier, needs no endpoint secret) — only when the transport is authenticated instead. Logs a prominent WARN at every startup while off. See [Verification → disabling verification](https://github.com/jinternals/webhooks/blob/main/docs/guides/verification-and-security.md#disabling-verification). |
+| `validate-secrets-on-startup` | boolean | `true` | Validate every endpoint secret at boot; a missing/blank/invalid secret then fails fast instead of per-request `500`s. Skipped when `signature-verification-enabled=false` (no secret needed). |
+| `replay-window-enabled` | boolean | `true` | Enable timestamp-freshness checking (`ClockSkewTimestampValidator`). **On by default** per Standard Webhooks; set `false` only if deliveries may be intentionally delayed without timestamp refresh. |
+| `replay-tolerance` | Duration | `5m` | Allowed clock skew when the replay window is on: accept only if `|now − webhook-timestamp| ≤ tolerance`. Ignored when disabled. |
+| `endpoints` | List&lt;Endpoint&gt; | *(empty)* | The configured receive paths (see [Endpoints](#endpoints-webhooksconsumerendpoints) below). Configure at least one to receive traffic. |
+
+> **Payload validation has no config.** It is declared with Bean Validation annotations on the `@WebhookType`
+> event classes (`@NotBlank`, `@Positive`, `@Size`, …) and enforced on every deserialized event; unknown
+> fields inside the event `data` object are rejected by the strict event reader. See
+> [SPEC §6a](https://github.com/jinternals/webhooks/blob/main/docs/reference/SPEC.md#6a-per-type-payload-validation).
+
+### Handler execution (`webhooks.consumer.handler`)
+
+| Property | Type | Default | Description |
+| --- | --- | --- | --- |
+| `mode` | `sync` \| `async` | `sync` | `sync` runs the handler inline (`2xx` = processed); `async` returns `204` first and runs it on a pool (`2xx` = accepted). See [Reliability → sync vs async](https://github.com/jinternals/webhooks/blob/main/docs/guides/reliability.md#sync-vs-async-handling). |
+| `core-pool-size` | int | `4` | Async core threads (`> 0`, `<= max-pool-size`). |
+| `max-pool-size` | int | `16` | Async max threads (`>= core-pool-size`). |
+| `queue-capacity` | int | `1000` | Async bounded queue (`> 0`); a full queue applies back-pressure via `CallerRunsPolicy` (runs on the request thread). |
+| `timeout` | Duration | `30s` | Async per-handler timeout (`>= 1ms`); an over-running handler is interrupted and routed to `onHandlerTimeout`. |
+
+### Correlation & trace context
+
+There is **no tracing configuration** on the toolkit: it writes nothing to the SLF4J `MDC`, and
+correlation is the application's concern (see [SPEC §9b](https://github.com/jinternals/webhooks/blob/main/docs/reference/SPEC.md#9b-correlation--trace-context-app-owned)).
+The stable `webhook-id` is always available via `WebhookMetadata.webhookId()`, and the toolkit propagates
+whatever your application puts in the `MDC` across the async handler hop. To correlate a producer→consumer
+delivery, agree on a header name out of band: the producer adds it with a `WebhookRequestInterceptor` and
+the consumer reads it into the `MDC` in its own servlet filter. A full, runnable example lives in the
+sample apps; see also [Observability → tracing](https://github.com/jinternals/webhooks/blob/main/docs/guides/observability.md#tracing--observations).
+
+### Endpoints (`webhooks.consumer.endpoints[]`)
+
+A list; each entry is one listen path.
+
+| Property | Type | Default | Description |
+| --- | --- | --- | --- |
+| `path` | String | *(required)* | Unique absolute listen path starting with `/`, e.g. `/webhooks/crm`. |
+| `secret` | String | *(required)* | Primary verification key: a `whsec_…` HMAC secret (`v1`) **or** a `whpk_…` Ed25519 public key (`v2a`). The scheme is selected by prefix. Not required when `signature-verification-enabled=false` or when a custom `SecretProvider<Endpoint>` bean resolves secrets externally. |
+| `additional-secrets` | List&lt;String&gt; | *(empty)* | Extra accepted keys for zero-downtime rotation (or a mixed `v1`/`v2a` migration); a signature verifying against the primary **or** any of these is accepted. See [secret rotation](https://github.com/jinternals/webhooks/blob/main/docs/guides/verification-and-security.md#secret-rotation). |
+| `endpoint-id` | String | *(none)* | **Required for `v2a`** (when `secret`/`additional-secrets` holds a `whpk_` key): the stable identifier prepended to the signed content. Must match the producer's value exactly and **must not contain `.`**. Ignored (with a startup warning) on a `v1`-only endpoint. See [asymmetric signatures](https://github.com/jinternals/webhooks/blob/main/docs/guides/verification-and-security.md#asymmetric-signatures-ed25519-v2a). |
+| `types` | List&lt;String&gt; | *(empty)* | Optional allow-list of accepted event types. Empty = accept any known `@WebhookType`. A type outside the list is handled by `unknown-type-policy`. |
+
+### Consumer example
+
+```yaml
+webhooks:
+  consumer:
+    unknown-type-policy: ack-and-ignore
+    replay-window-enabled: true
+    replay-tolerance: 5m
+    max-body-size: 256KB
+    handler:
+      mode: sync
+    # Payload validation is declared on the @WebhookType classes (Bean Validation), not here.
+    endpoints:
+      - path: /webhooks/crm
+        secret: ${CRM_WEBHOOK_SECRET}
+        additional-secrets:
+          - ${CRM_WEBHOOK_SECRET_OLD}
+        types: [contact.created, contact.updated]
+      - path: /webhooks/billing
+        secret: ${BILLING_WEBHOOK_SECRET}
+      - path: /webhooks/partner                # asymmetric v2a (Ed25519)
+        endpoint-id: ep_2fVZdC8Kx9TR4ZoCqHWt3NnLgRb
+        secret: ${PARTNER_WEBHOOK_PUBLIC_KEY}   # whpk_… the partner's public key; you never hold their private key
+```
+
+---
+
+## Producer (`webhooks.producer`)
+
+### Top-level
+
+| Property | Type | Default | Description |
+| --- | --- | --- | --- |
+| `destinations` | Map&lt;String, Destination&gt; | *(empty)* | Named outbound destinations keyed by `@WebhookClient(destination = "...")` (see [Destinations](#destinations-webhooksproducerdestinationsname) below). |
+| `signing-enabled` | boolean | `true` | Sign every outbound delivery with a `webhook-signature` header. **On by default.** Set `false` to send unsigned (wires the no-op signer, needs no destination secret) — only when the receiver authenticates the transport instead. See [Verification → disabling signing](https://github.com/jinternals/webhooks/blob/main/docs/guides/verification-and-security.md#disabling-signing). |
+| `validate-destinations-on-startup` | boolean | `true` | Validate every destination URL and signing secret at boot; a problem then fails fast instead of surfacing on the first send. |
+
+### Destinations (`webhooks.producer.destinations.<name>`)
+
+A map keyed by the name used in `@WebhookClient(destination = "...")`.
+
+| Property | Type | Default | Description |
+| --- | --- | --- | --- |
+| `url` | String | *(required)* | Absolute URL the signed envelope is POSTed to. |
+| `secret` | String | *(required)* | Primary signing key: a `whsec_…` HMAC secret (`v1`) **or** a `whsk_…` Ed25519 private key (`v2a`). The scheme is selected by prefix. Not required when `signing-enabled=false`. |
+| `additional-secrets` | List&lt;String&gt; | *(empty)* | Extra signing keys for zero-downtime rotation (or a mixed `v1`/`v2a` migration); the producer **dual-signs** with the primary and each of these, sending all signatures in one space-separated `webhook-signature` header. See [secret rotation](https://github.com/jinternals/webhooks/blob/main/docs/guides/verification-and-security.md#secret-rotation). |
+| `endpoint-id` | String | *(none)* | **Required for `v2a`** (when `secret`/`additional-secrets` holds a `whsk_` key): the stable identifier prepended to the signed content. Must match the consumer's value exactly and **must not contain `.`**. Ignored (with a startup warning) on a `v1`-only destination. See [asymmetric signatures](https://github.com/jinternals/webhooks/blob/main/docs/guides/verification-and-security.md#asymmetric-signatures-ed25519-v2a). |
+
+### HTTP (`webhooks.producer.http`)
+
+| Property | Type | Default | Description |
+| --- | --- | --- | --- |
+| `connect-timeout` | Duration | `5s` | Max time to establish the TCP connection (`>= 1ms`). |
+| `read-timeout` | Duration | `10s` | Max time to wait for the response once connected (`>= 1ms`). A timeout is retryable. |
+
+### Retry (`webhooks.producer.retry`)
+
+In-process, in-memory, bounded — no queue, no disk. See [Reliability → retry](https://github.com/jinternals/webhooks/blob/main/docs/guides/reliability.md#producer-retry--backoff).
+
+| Property | Type | Default | Description |
+| --- | --- | --- | --- |
+| `max-attempts` | int | `3` | Total attempts incl. the first; `1` disables retry. Values `< 1` are treated as `1`. |
+| `initial-backoff` | Duration | `500ms` | Wait before the 2nd attempt; doubles each further attempt up to `max-backoff`. |
+| `max-backoff` | Duration | `5s` | Ceiling on any single backoff (also the `Retry-After` clamp). |
+| `jitter` | double | `0.5` | 0.0–1.0; each wait is sampled from `[backoff·(1−jitter), backoff]` to avoid retry storms. |
+
+### Security (`webhooks.producer.security`)
+
+| Property | Type | Default | Description |
+| --- | --- | --- | --- |
+| `allowed-hosts` | List&lt;String&gt; | *(empty)* | SSRF allow-list of destination hostnames (exact, case-insensitive). Empty = no restriction. A blocked host fails fast before any request. See [SSRF guard](https://github.com/jinternals/webhooks/blob/main/docs/guides/verification-and-security.md#destination-url-guard-ssrf). |
+
+### Producer example
+
+```yaml
+webhooks:
+  producer:
+    destinations:
+      crm:
+        url: https://partner.example.com/webhooks/crm
+        secret: ${CRM_WEBHOOK_SECRET}
+        additional-secrets:
+          - ${CRM_WEBHOOK_SECRET_OLD}
+      billing:
+        url: https://billing.example.com/webhooks
+        secret: ${BILLING_WEBHOOK_SECRET}
+      partner:                                 # asymmetric v2a (Ed25519)
+        url: https://partner.example.com/webhooks
+        endpoint-id: ep_2fVZdC8Kx9TR4ZoCqHWt3NnLgRb
+        secret: ${PARTNER_WEBHOOK_PRIVATE_KEY} # whsk_… private key; the partner holds only the whpk_ public key
+    http:
+      connect-timeout: 5s
+      read-timeout: 10s
+    retry:
+      max-attempts: 3
+      initial-backoff: 500ms
+      max-backoff: 5s
+      jitter: 0.5
+    security:
+      allowed-hosts: [partner.example.com, billing.example.com]
+```
+
+---
+
+## Observation toggles (`management.observations`)
+
+Not under `webhooks.*`, but relevant: both sides wrap their hot path in Micrometer observations.
+
+| Property | Default | Effect |
+| --- | --- | --- |
+| `management.observations.enable.webhook.receive` | `true` | Consumer receive metrics + spans. |
+| `management.observations.enable.webhook.send` | `true` | Producer send metrics + spans. |
+| `management.observations.enable.all` | `true` | Master switch for all observations. |
+
+See [Observability → tracing](https://github.com/jinternals/webhooks/blob/main/docs/guides/observability.md#tracing--observations).
+
+---
+
+## Related
+
+- What each setting *does*: the topic [guides](https://github.com/jinternals/webhooks/blob/main/docs/README.md#guides-by-topic).
+- Replacing a bean instead of configuring it: [Beans & extension points](https://github.com/jinternals/webhooks/blob/main/docs/reference/beans-and-spis.md).
+- Internal design rationale: [`SPEC.md`](https://github.com/jinternals/webhooks/blob/main/docs/reference/SPEC.md).
+
+---
+
+<!-- source: docs/reference/annotations.md | https://github.com/jinternals/webhooks/blob/main/docs/reference/annotations.md -->
+
+# Annotations
+
+The complete annotation surface. Core annotations are shared; the consumer and producer each add one or two.
+
+| Annotation | Module | On | Purpose |
+| --- | --- | --- | --- |
+| `@WebhookType` | core | event class | maps the class to a wire `type` string |
+| `@Redact` | core | event field | masks the field in redaction-safe logging |
+| `@WebhookHandler` | consumer | method | marks a handler for an event type |
+| `@WebhookClient` | producer | interface | declares a typed sender for a destination |
+| `@EnableWebhookClients` | producer | config class | enables `@WebhookClient` scanning |
+
+---
+
+## `@WebhookType`
+
+Maps an event class to the Standard Webhooks `type` string. Used on **both** sides — the consumer resolves
+`type → class` to deserialize, the producer resolves `class → type` to build the envelope.
+
+```java
+import com.jinternals.webhooks.core.annotations.WebhookType;
+
+@WebhookType("contact.created")
+public record ContactCreated(String id, String email) { }
+```
+
+- The value is the exact wire `type` (e.g. `contact.created`).
+- The class is what the envelope's `data` node deserializes to / from.
+- **Exactly one class per `type`** — a duplicate fails fast at startup.
+- Consumer-side discovery is automatic: it scans the host app's `@SpringBootApplication` package(s); override with a custom `@Bean WebhookTypeRegistry`.
+- Unknown JSON fields inside the `data` object are **rejected** (`400`) by the strict event reader, so adding fields means updating the receiver's `@WebhookType` model first.
+
+---
+
+## `@Redact`
+
+Marks an event field as sensitive. `WebhookMetadata.redactedEvent()` returns a string with every `@Redact`
+field masked, safe to log.
+
+```java
+import com.jinternals.webhooks.core.annotations.Redact;
+
+@WebhookType("contact.created")
+public record ContactCreated(String id, @Redact String email, @Redact(show = 4) String ssn) { }
+```
+
+- `show` (`int`, default `0`) — number of trailing characters to leave visible (e.g. `@Redact(show = 4)` on `"123-45-6789"` renders `"*******6789"`; if the value has `<= show` characters it is fully redacted).
+
+```java
+@WebhookHandler
+public void onCreated(ContactCreated event, WebhookMetadata metadata) {
+    log.info("received {}", metadata.redactedEvent());   // email & ssn masked
+    // Never log event directly — that leaks the raw values.
+}
+```
+
+See [Verification & security → redaction](https://github.com/jinternals/webhooks/blob/main/docs/guides/verification-and-security.md#redaction-safe-logging).
+
+---
+
+## `@WebhookHandler`
+
+Marks a method on a Spring bean as the handler for an event type. Matching is by the **event parameter type**.
+
+```java
+import com.jinternals.webhooks.consumer.annotations.WebhookHandler;
+
+@Component
+public class ContactHandlers {
+
+    @WebhookHandler
+    public void onCreated(ContactCreated event) { … }
+
+    @WebhookHandler
+    public void onUpdated(ContactUpdated event, WebhookMetadata metadata) { … }   // metadata optional
+
+    @WebhookHandler
+    public void onDeleted(WebhookMetadata metadata, ContactDeleted event) { … }   // parameter order is flexible
+}
+```
+
+- Must declare **one** `@WebhookType` event parameter (which selects the handler) and **optionally** one `WebhookMetadata` parameter, in **either order**.
+- Runs only **after** signature verification, strict JSON deserialization, and Jakarta Bean Validation — never on an unverified or invalid payload.
+- In `sync` mode a thrown handler becomes a `5xx` (sender retries); in `async` mode it routes to
+  `HandlerFailureListener`. See [Reliability](https://github.com/jinternals/webhooks/blob/main/docs/guides/reliability.md#sync-vs-async-handling).
+
+### `WebhookMetadata` fields
+
+| Accessor | Type | Meaning |
+| --- | --- | --- |
+| `type()` | String | the event type |
+| `webhookId()` | String | `webhook-id` (correlation / idempotency key); nullable when unsigned |
+| `attemptTimestamp()` | Instant | `webhook-timestamp` (this delivery attempt); nullable when unsigned |
+| `eventTimestamp()` | Instant | envelope `timestamp` (event occurrence); nullable |
+| `deliveryLag()` | Optional&lt;Duration&gt; | `now − attemptTimestamp`; empty if no valid `webhook-timestamp` |
+| `eventLag()` | Optional&lt;Duration&gt; | `now − eventTimestamp`; empty if no body timestamp |
+| `endpointPath()` | String | the matched listen path |
+| `sourceIp()` | String | caller IP |
+| `event()` | Object | the deserialized `@WebhookType` event instance (**contains unredacted fields — do not log directly**) |
+| `header(name)` | Optional&lt;String&gt; | case-insensitive header lookup (`webhook-signature`, `authorization`, `proxy-authorization`, `cookie` redacted) |
+| `headers()` | Map&lt;String, String&gt; | all headers, lower-cased, with `webhook-signature` and auth/cookie headers redacted |
+| `redactedEvent()` | String | the event with `@Redact` fields masked — log this |
+| `attributes()` | Map&lt;String, Object&gt; | provider-specific fields populated by `MetadataContributor` beans |
+| `attribute(name)` | Optional&lt;T&gt; | typed convenience lookup into `attributes()` |
+
+---
+
+## `@WebhookClient`
+
+Declares a typed sender interface. The library generates the implementation; each method's parameter is a
+`@WebhookType` event whose type becomes the envelope `type`.
+
+```java
+import com.jinternals.webhooks.producer.annotations.WebhookClient;
+
+@WebhookClient(destination = "crm")
+public interface CrmWebhooks {
+    void send(ContactCreated event);
+    void send(ContactUpdated event);   // overloads route by the event's @WebhookType
+}
+```
+
+- `destination` names an entry under `webhooks.producer.destinations.*`.
+- Inject it like any bean; calling a method builds, signs, and delivers (with retry).
+- A failed delivery throws `WebhookDeliveryException` to your caller (and fires the dead-letter hook).
+
+See the [Producer guide](https://github.com/jinternals/webhooks/blob/main/docs/guides/producer.md) and [Reliability](https://github.com/jinternals/webhooks/blob/main/docs/guides/reliability.md).
+
+---
+
+## `@EnableWebhookClients`
+
+Turns on scanning for `@WebhookClient` interfaces. Place it on a configuration class (typically the main app
+class).
+
+```java
+import com.jinternals.webhooks.producer.annotations.EnableWebhookClients;
+
+@SpringBootApplication
+@EnableWebhookClients(clients = CrmWebhooks.class)   // or basePackages / basePackageClasses
+public class Application { }
+```
+
+- `clients` (`Class<?>[]`, recommended) — explicit `@WebhookClient` interfaces registered directly with zero classpath scanning.
+- `basePackageClasses` (`Class<?>[]`) — refactor-safe anchor classes whose packages are scanned for `@WebhookClient` interfaces.
+- `basePackages` (`String[]`) — package names scanned for `@WebhookClient` interfaces.
+- If no selector is specified (`@EnableWebhookClients`), the package of the annotated configuration class is scanned by default; multiple selectors take the deduplicated union.
+
+---
+
+## Related
+
+- Beans behind these annotations → [Beans & extension points](https://github.com/jinternals/webhooks/blob/main/docs/reference/beans-and-spis.md)
+- Where they fit end-to-end → [Getting started](https://github.com/jinternals/webhooks/blob/main/docs/getting-started.md)
+- Internal contracts → [`SPEC.md`](https://github.com/jinternals/webhooks/blob/main/docs/reference/SPEC.md)
+
+---
+
+<!-- source: docs/reference/beans-and-spis.md | https://github.com/jinternals/webhooks/blob/main/docs/reference/beans-and-spis.md -->
+
+# Beans & extension points
+
+Almost every moving part is a replaceable `@Bean`. Shipped defaults are guarded with
+`@ConditionalOnMissingBean`, so to customize behavior you publish your own `@Bean` of the same type (and, where
+noted below, bean name) and the default steps aside — no flags, no subclassing the auto-configuration. Additive
+hooks (`MetadataContributor`, `WebhookRequestInterceptor`) accept `0..n` beans in Spring `@Order` order.
+
+```mermaid
+flowchart LR
+    Yours["your @Bean<br/>(same type)"] -. "@ConditionalOnMissingBean" .-> Default["shipped default"]
+    Yours --> Wins["your bean wins"]
+```
+
+**Text summary.** Define a bean of the SPI type in your context; the matching shipped default backs off and
+yours is wired everywhere the toolkit uses that type. Every example on this page has a compiled, tested
+counterpart under [`webhooks-sample/`](https://github.com/jinternals/webhooks/blob/main/webhooks-sample/README.md).
+
+---
+
+## Core & shared beans
+
+| Bean / SPI | Default | Replace / provide to… |
+| --- | --- | --- |
+| `SecretProvider<T>` | config-backed (reads `secret` + `additional-secrets`) | resolve secrets from a secrets manager (Vault, AWS/GCP), rotate dynamically. `T` is `WebhookProperties.Endpoint` on the consumer, `WebhookProducerProperties.Destination` on the producer (**producer bean must be named `@Bean("destinationSecretProvider")`**). |
+| `WebhookTypeRegistry` | classpath scan of the host app's auto-configuration packages (`@SpringBootApplication` package) | supply a custom `type → class` mapping (e.g. `WebhookTypeScanner.scan("com.acme.events")`). |
+| `Clock` *(optional)* | `Clock.systemUTC()` fallback (`ObjectProvider<Clock>`) | supply a deterministic or custom `Clock` shared across replay-window checks, in-memory idempotency TTL, lag computation, signing timestamps, and `Retry-After` HTTP-date parsing. |
+
+> [!NOTE]
+> `WebhookRedactor` (`WebhookRedactor.toRedactedString(event)`) is a stateless `final` utility backed by
+> `ClassValue`, not a Spring bean.
+
+---
+
+## Consumer SPIs
+
+| Bean / SPI | Default | Replace / add to… |
+| --- | --- | --- |
+| `WebhookVerifier` | `DefaultWebhookVerifier` — selects `v1` HMAC (`whsec_`) or `v2a` Ed25519 (`whpk_`) per secret by prefix, rotation-aware; or `NoOpWebhookVerifier` when `signature-verification-enabled=false` | change the verification scheme (e.g. JWS), throwing `com.jinternals.webhooks.consumer.verify.WebhookVerificationException` on failure. Both built-in schemes need no bean swap — just the secret prefix ([asymmetric](https://github.com/jinternals/webhooks/blob/main/docs/guides/verification-and-security.md#asymmetric-signatures-ed25519-v2a)). See [disabling verification](https://github.com/jinternals/webhooks/blob/main/docs/guides/verification-and-security.md#disabling-verification). |
+| `TimestampValidator` | `ClockSkewTimestampValidator` (`5m` default, **on by default**), or `NoOpTimestampValidator` when `replay-window-enabled=false` | implement a different freshness policy (throw `WebhookVerificationException` when stale). |
+| `SecretProvider<Endpoint>` | `ConfigSecretProvider` | resolve consumer verification secrets dynamically from a secrets manager. |
+| `SecretValidator` | validates every endpoint secret at startup (skipped when verification is off) | customize startup secret validation (or set `validate-secrets-on-startup=false`). |
+| `IdempotencyGuard` | `NoOpIdempotencyGuard`, or `InMemoryIdempotencyGuard` when `in-memory-idempotency=true` | share reserve-then-commit dedupe across instances (Redis, DB). |
+| `HandlerExecutor` | `SyncHandlerExecutor` or `AsyncHandlerExecutor` (per `handler.mode`) | run handlers your own way (custom pool, virtual threads, external queue). |
+| `HandlerFailureListener` | `NoOpHandlerFailureListener` | capture `async` handler failures/timeouts (`204` was already sent). See [Reliability](https://github.com/jinternals/webhooks/blob/main/docs/guides/reliability.md#consumer-hook--handlerfailurelistener). |
+| `MetadataContributor` (`0..n`, additive) | *(none)* | enrich `WebhookMetadata.attributes()` with provider-specific fields; all beans run in `@Order` order. |
+| `WebhookMetrics` | `MicrometerWebhookMetrics` (if a `MeterRegistry` exists) or `NoOpWebhookMetrics` | emit to a non-Micrometer telemetry backend. See [Observability](https://github.com/jinternals/webhooks/blob/main/docs/guides/observability.md#opt-in-metrics). |
+| `PayloadValidator` | Bean Validation on the `@WebhookType` object | plug a different validation engine. |
+
+### Example — shared idempotency via Redis (reserve-then-commit)
+
+`IdempotencyGuard` is a **three-method** protocol (`tryBegin`, `markProcessed`, `release`) so a handler that
+throws in `sync` mode releases its reservation and lets the sender's retry run instead of dropping the event:
+
+```java
+@Bean
+IdempotencyGuard redisIdempotency(StringRedisTemplate redis) {
+    return new IdempotencyGuard() {
+        @Override
+        public boolean tryBegin(String webhookId) {
+            if (webhookId == null || webhookId.isBlank()) {
+                return true;
+            }
+            return Boolean.TRUE.equals(
+                    redis.opsForValue().setIfAbsent("wh:" + webhookId, "in-flight", Duration.ofMinutes(2)));
+        }
+
+        @Override
+        public void markProcessed(String webhookId) {
+            if (webhookId != null && !webhookId.isBlank()) {
+                redis.opsForValue().set("wh:" + webhookId, "processed", Duration.ofDays(1));
+            }
+        }
+
+        @Override
+        public void release(String webhookId) {
+            if (webhookId != null && !webhookId.isBlank()) {
+                redis.delete("wh:" + webhookId);
+            }
+        }
+    };
+}
+```
+
+Sample implementations: [`SharedStoreIdempotencyGuard.java`](https://github.com/jinternals/webhooks/blob/main/webhooks-sample/spi-sample/src/main/java/com/jinternals/webhooks/sample/spi/SharedStoreIdempotencyGuard.java) and [`NatsKvIdempotencyGuard.java`](https://github.com/jinternals/webhooks/blob/main/webhooks-sample/consumer-nats-sample/src/main/java/com/jinternals/webhooks/sample/consumer/nats/NatsKvIdempotencyGuard.java).
+
+### Example — consumer secrets from a manager
+
+```java
+@Bean
+SecretProvider<WebhookProperties.Endpoint> secretProvider(MySecrets secrets) {
+    // Return candidate secrets newest-first; return List.of() (never null) to fail closed.
+    return endpoint -> secrets.currentAndPrevious(endpoint.getPath());
+}
+```
+
+Sample implementation: [`SpiSampleApplication.java`](https://github.com/jinternals/webhooks/blob/main/webhooks-sample/spi-sample/src/main/java/com/jinternals/webhooks/sample/spi/SpiSampleApplication.java).
+
+### Example — async handler failure hook
+
+```java
+@Bean
+HandlerFailureListener handlerFailureListener(AlertService alerts) {
+    return new HandlerFailureListener() {
+        @Override
+        public void onHandlerFailed(String type, Throwable cause) {
+            alerts.notifyFailure(type, cause);
+        }
+
+        @Override
+        public void onHandlerTimeout(String type) {
+            alerts.notifyTimeout(type);
+        }
+    };
+}
+```
+
+Sample implementations: [`LoggingHandlerFailureListener.java`](https://github.com/jinternals/webhooks/blob/main/webhooks-sample/consumer-nats-sample/src/main/java/com/jinternals/webhooks/sample/consumer/nats/LoggingHandlerFailureListener.java) and [`SpiSampleApplication.java`](https://github.com/jinternals/webhooks/blob/main/webhooks-sample/spi-sample/src/main/java/com/jinternals/webhooks/sample/spi/SpiSampleApplication.java).
+
+### Example — enriching `WebhookMetadata` (`MetadataContributor`)
+
+```java
+@Component
+public class EventSourceMetadataContributor implements MetadataContributor {
+    @Override
+    public void contribute(HttpServletRequest request, Map<String, String> headers, Map<String, Object> attributes) {
+        String source = headers.get("x-event-source");
+        if (source != null) {
+            attributes.put("eventSource", source); // read via metadata.attribute("eventSource")
+        }
+    }
+}
+```
+
+Sample implementation: [`SampleMetadataContributor.java`](https://github.com/jinternals/webhooks/blob/main/webhooks-sample/consumer-sample/src/main/java/com/jinternals/webhooks/sample/consumer/SampleMetadataContributor.java).
+
+---
+
+## Producer SPIs
+
+| Bean / SPI | Default | Replace / add to… |
+| --- | --- | --- |
+| `WebhookTransport` / `AttemptAwareWebhookTransport` | `RetryingWebhookTransport` → `InterceptingWebhookTransport` → `RestClientWebhookTransport` | deliver asynchronously, through a queue, or with a custom retry policy. Implement `AttemptAwareWebhookTransport` when retrying in-process so each attempt refreshes `webhook-timestamp` and `webhook-signature` while preserving `webhook-id` and the JSON envelope `timestamp`. **To add an auth header, add a `WebhookRequestInterceptor` instead** (keeps retry + the SSRF guard). |
+| `WebhookRequestInterceptor` (`0..n`, additive) | *(none)* | shape the outbound request — add an `Authorization` bearer token (OAuth2 transport auth), tenancy, or tracing headers. Applied per attempt inside the transport chain in `@Order` order. See [Transport authentication](https://github.com/jinternals/webhooks/blob/main/docs/guides/transport-authentication.md). |
+| `RestClient` (`@Bean("webhookProducerRestClient")`) | timeouts from `webhooks.producer.http`, redirects disabled | tune HTTP: proxies, TLS, connection pooling. **Matched by bean name `webhookProducerRestClient`.** |
+| `WebhookSigner` | `DefaultWebhookSigner` — selects `v1` HMAC (`whsec_`) or `v2a` Ed25519 (`whsk_`) per secret by prefix, dual-signs on rotation; or `NoOpWebhookSigner` when `signing-enabled=false` | change the signing scheme (e.g. JWS). Both built-in schemes need no bean swap — just the secret prefix ([asymmetric](https://github.com/jinternals/webhooks/blob/main/docs/guides/verification-and-security.md#asymmetric-signatures-ed25519-v2a)). See [disabling signing](https://github.com/jinternals/webhooks/blob/main/docs/guides/verification-and-security.md#disabling-signing). |
+| `SecretProvider<Destination>` (`@Bean("destinationSecretProvider")`) | `ConfigDestinationSecretProvider` | resolve signing secrets from a secrets manager. **Must be named `destinationSecretProvider`** so it never collides with the consumer's `SecretProvider<Endpoint>` when both starters share an app. |
+| `DestinationUrlValidator` | `AllowAllDestinationUrlValidator`, or `AllowListDestinationUrlValidator` when `security.allowed-hosts` is non-empty | custom outbound policy (CIDR blocks, private-IP / DNS-rebind protection). |
+| `DestinationValidator` | validates every destination URL (`http`/`https` + host + URL guard) and secret at startup | customize startup destination validation (or set `validate-destinations-on-startup=false`). |
+| `WebhookDeliveryListener` | `NoOpWebhookDeliveryListener` | capture abandoned deliveries (dead-letter, alert, enqueue for replay). See [Reliability](https://github.com/jinternals/webhooks/blob/main/docs/guides/reliability.md#producer-hook--webhookdeliverylistener). |
+
+### Example — producer secrets from a manager
+
+```java
+@Bean("destinationSecretProvider") // required bean name
+SecretProvider<WebhookProducerProperties.Destination> destinationSecretProvider(MySecrets secrets) {
+    return destination -> secrets.signingKeysFor(destination.getUrl());
+}
+```
+
+Sample implementation: [`SpiSampleApplication.java`](https://github.com/jinternals/webhooks/blob/main/webhooks-sample/spi-sample/src/main/java/com/jinternals/webhooks/sample/spi/SpiSampleApplication.java).
+
+### Example — dead-letter capture
+
+```java
+@Bean
+WebhookDeliveryListener deadLetter(OutboxRepository outbox) {
+    return failure -> outbox.save(new OutboxRow(
+            failure.url(), failure.headers(), failure.body(),
+            failure.attempts(), failure.reason().name()));   // send-ready → replayable later
+}
+```
+
+Sample implementations: [`DeadLetterDeliveryListener.java`](https://github.com/jinternals/webhooks/blob/main/webhooks-sample/producer-nats-sample/src/main/java/com/jinternals/webhooks/sample/producer/nats/DeadLetterDeliveryListener.java) and [`SpiSampleApplication.java`](https://github.com/jinternals/webhooks/blob/main/webhooks-sample/spi-sample/src/main/java/com/jinternals/webhooks/sample/spi/SpiSampleApplication.java).
+
+### Example — add an OAuth2 bearer token (transport auth)
+
+```java
+@Bean
+WebhookRequestInterceptor bearerTokenInterceptor(OAuth2AuthorizedClientManager clients) {
+    return (url, headers, body) -> {
+        String token = clients
+                .authorize(OAuth2AuthorizeRequest.withClientRegistrationId("webhooks").principal("webhooks").build())
+                .getAccessToken()
+                .getTokenValue();
+
+        var out = new LinkedHashMap<>(headers);   // keep the signed webhook-* headers
+        out.put("Authorization", List.of("Bearer " + token));
+        return out;                               // return a NEW map; never mutate the input
+    };
+    // Applied inside the chain, so retry + the SSRF guard still apply and each retry re-evaluates the token.
+}
+```
+
+Sample implementations: [`ProducerAuthSampleApplication.java`](https://github.com/jinternals/webhooks/blob/main/webhooks-sample/producer-auth-sample/src/main/java/com/jinternals/webhooks/sample/producer/auth/ProducerAuthSampleApplication.java) and [`TraceHeaderWebhookInterceptor.java`](https://github.com/jinternals/webhooks/blob/main/webhooks-sample/producer-sample/src/main/java/com/jinternals/webhooks/sample/producer/trace/TraceHeaderWebhookInterceptor.java). Full OAuth2 setup: [Transport authentication guide](https://github.com/jinternals/webhooks/blob/main/docs/guides/transport-authentication.md).
+
+### Example — durable zero-loss transport through NATS JetStream
+
+```java
+@Bean
+WebhookTransport natsWebhookTransport(JetStream jetStream, ObjectMapper mapper) {
+    return (url, headers, body) -> {
+        String webhookId = headers.get(WebhookHeaders.ID).get(0);
+        try {
+            byte[] payload = mapper.writeValueAsBytes(
+                    new OutboundWebhookMessage(url, webhookId, body, MDC.get("traceId")));
+            jetStream.publish("webhooks.outbound.send", payload,
+                    PublishOptions.builder().expectedStream("WEBHOOKS_OUTBOUND").messageId(webhookId).build());
+        } catch (Exception e) {
+            throw new WebhookDeliveryException("Failed to enqueue webhook to NATS JetStream", e);
+        }
+    };
+    // A relay worker pulls from WEBHOOKS_OUTBOUND and computes a fresh webhook-timestamp + webhook-signature
+    // on every attempt so delayed retries still pass the receiver's 5m replay window.
+}
+```
+
+Sample implementations: [`NatsJetStreamWebhookTransport.java`](https://github.com/jinternals/webhooks/blob/main/webhooks-sample/producer-nats-sample/src/main/java/com/jinternals/webhooks/sample/producer/nats/NatsJetStreamWebhookTransport.java) and [`NatsOutboundRelayWorker.java`](https://github.com/jinternals/webhooks/blob/main/webhooks-sample/producer-nats-sample/src/main/java/com/jinternals/webhooks/sample/producer/nats/NatsOutboundRelayWorker.java). Full guide: [Zero-webhook-loss queueing](https://github.com/jinternals/webhooks/blob/main/docs/guides/zero-loss-queueing.md).
+
+---
+
+## How the defaults are chosen
+
+```mermaid
+flowchart TD
+    Start["bean requested"] --> User{"user @Bean<br/>of this type?"}
+    User -- yes --> Use["use it"]
+    User -- no --> Cond{"conditions met?<br/>(classpath / property)"}
+    Cond -- yes --> ShipA["shipped default A"]
+    Cond -- no --> ShipB["shipped default B / no-op"]
+```
+
+**Text summary.** A user-provided bean always wins (`@ConditionalOnMissingBean`). Otherwise the
+auto-configuration picks a shipped default based on classpath (`@ConditionalOnClass`, e.g. Micrometer) and
+properties (e.g. `handler.mode`, `in-memory-idempotency`, `replay-window-enabled`) — resolving the
+registry-dependent metrics bean at creation time so it's immune to auto-config ordering.
+
+---
+
+## Related
+
+- Configuration-driven alternatives to replacing a bean → [Configuration reference](https://github.com/jinternals/webhooks/blob/main/docs/reference/configuration.md).
+- The annotations that drive scanning → [Annotations](https://github.com/jinternals/webhooks/blob/main/docs/reference/annotations.md).
+- Runnable SPI examples → [`webhooks-sample`](https://github.com/jinternals/webhooks/blob/main/webhooks-sample/README.md).
+- The full SPI contracts and rationale → [`SPEC.md`](https://github.com/jinternals/webhooks/blob/main/docs/reference/SPEC.md).
+
+---
+
+<!-- source: docs/reference/http-status-codes.md | https://github.com/jinternals/webhooks/blob/main/docs/reference/http-status-codes.md -->
+
+# HTTP status codes
+
+What the **consumer** returns, and why. Every status is chosen so the **sender** does the right thing — retry
+a `5xx`, stop on a `4xx`, give up gracefully on a `204`. All error responses are RFC 7807 `ProblemDetail`
+bodies (`application/problem+json`), produced by the `GlobalExceptionHandler`.
+
+```mermaid
+flowchart TD
+    In["POST /webhooks/…"] --> Size{"body ≤ max-body-size?"}
+    Size -- no --> C413["413 Payload Too Large"]
+    Size -- yes --> Cfg{"endpoint configured?"}
+    Cfg -- no --> C500a["500 (config error)"]
+    Cfg -- yes --> Verify{"signature valid?<br/>(+ replay window)"}
+    Verify -- no --> C400v["400 (verification failed)"]
+    Verify -- yes --> Dedup{"duplicate webhook-id?"}
+    Dedup -- yes --> C204d["204 (duplicate ignored)"]
+    Dedup -- no --> Type{"type known & accepted?"}
+    Type -- no --> Policy{"unknown-type-policy"}
+    Policy -- "ack-and-ignore" --> C204u["204 (ignored)"]
+    Policy -- "reject" --> C400t["400 (unknown type)"]
+    Type -- yes --> Validate{"payload valid?"}
+    Validate -- no --> C400s["400 (validation failed)"]
+    Validate -- yes --> HasH{"@WebhookHandler registered?"}
+    HasH -- no --> C500m["500 (missing handler)"]
+    HasH -- yes --> Handler{"handler outcome"}
+    Handler -- "ok / async" --> C204ok["204 (processed / accepted)"]
+    Handler -- "threw (sync)" --> C500h["500 (handler failed)"]
+```
+
+**Text summary.** Size is checked first (`413` before the body is fully read), then endpoint config (`500` if
+missing), then signature/replay (`400`), then optional `webhook-id` deduplication (`204`), then type routing
+(`204` or `400` per policy), then strict deserialize + Bean Validation (`400`), then handler lookup (`500` if
+missing in both `sync` and `async` modes), then dispatch. A clean `sync` handler or any `async` accept returns
+`204`; a thrown `sync` handler returns `500`.
+
+---
+
+## Status reference
+
+| Status | When | Sender should | Source |
+| --- | --- | --- | --- |
+| **204 No Content** | Verified and processed (`sync`) or accepted (`async`); **or** a duplicate `webhook-id` ignored; **or** an unknown type under `ack-and-ignore`. | treat as success — stop retrying | controller |
+| **400 Bad Request** | Verification failed (missing headers, no secret, bad timestamp, bad signature); **or** malformed JSON / unknown JSON field / Bean Validation failure; **or** unknown type under `reject`. | **not** retry — the request is malformed/unauthentic | `WebhookVerificationException`, `InvalidPayloadException`, `PayloadValidationException`, `UnknownTypeException` |
+| **413 Payload Too Large** | Body exceeds `max-body-size` (checked before verification). | not retry unless it shrinks the payload | `PayloadTooLargeException` |
+| **500 Internal Server Error** | Endpoint not configured; **or** a modelled `@WebhookType` has no `@WebhookHandler`; **or** a `sync` handler threw; **or** any unexpected error. | **retry** — it's a server-side problem that may resolve | `EndpointNotConfiguredException`, `NoWebhookHandlerException`, handler exception, `Exception` |
+
+---
+
+## Why these choices
+
+- **`204`, not `200`.** A webhook receiver has no body to return; `204` is the honest "accepted, nothing to
+  say." Under `ack-and-ignore` an unmodelled type also gets `204` so the sender **stops retrying** something
+  you'll never handle.
+- **`400` for verification and validation.** These are client faults — a `4xx` tells a well-behaved sender to
+  stop retrying, because retrying an unauthentic or malformed request will never succeed. Verification
+  failures (`WebhookVerificationException`) also record a low-cardinality `reason` tag on
+  `webhook.verification.failed` (`missing-headers`, `no-secret`, `timestamp`, `signature`, `other`). See
+  [Observability → metrics](https://github.com/jinternals/webhooks/blob/main/docs/guides/observability.md#opt-in-metrics).
+- **`413` before verification.** The body-size check runs first so an oversized or slow POST is rejected
+  without reading it all into memory — a cheap DoS guard. See
+  [Verification & security](https://github.com/jinternals/webhooks/blob/main/docs/guides/verification-and-security.md#why-verification-is-first).
+- **`500` for handler failure (sync).** A thrown `sync` handler is a *server* problem; returning `5xx` lets
+  the **sender's retry** be your durability mechanism — the delivery wasn't acked, so it comes back. In
+  `async` mode the `204` was already sent, so the failure routes to `HandlerFailureListener` instead. See
+  [Reliability → sync vs async](https://github.com/jinternals/webhooks/blob/main/docs/guides/reliability.md#sync-vs-async-handling).
+- **`500` for unconfigured endpoint.** This can only happen through misconfiguration; `validate-secrets-on-startup`
+  catches the common cases at boot so you see them before traffic arrives.
+
+---
+
+## Producer side
+
+The producer isn't an HTTP server, but it **classifies** the status codes it *receives* from destinations:
+
+| Received status | Classification | Behavior |
+| --- | --- | --- |
+| `2xx` | success | delivered — return normally |
+| `429`, `5xx` | retryable | retry with backoff (honors `Retry-After`) up to `max-attempts` |
+| `3xx` redirects, other `4xx` | fatal | redirects are never followed (`Redirect.NEVER`); throw immediately — never retried |
+| transport error (timeout, refused) | retryable | retry with backoff |
+
+See [Reliability → producer retry](https://github.com/jinternals/webhooks/blob/main/docs/guides/reliability.md#producer-retry--backoff).
+
+---
+
+## Related
+
+- The pipeline that produces these codes → [Architecture → receive pipeline](https://github.com/jinternals/webhooks/blob/main/docs/architecture.md#consumer-the-receive-pipeline)
+- Verification failures in detail → [Verification & security](https://github.com/jinternals/webhooks/blob/main/docs/guides/verification-and-security.md)
+- Metric `reason` vocabulary → [Observability](https://github.com/jinternals/webhooks/blob/main/docs/guides/observability.md#opt-in-metrics)
+
+---
+
+<!-- source: docs/operations/faq.md | https://github.com/jinternals/webhooks/blob/main/docs/operations/faq.md -->
+
+# FAQ
+
+Common questions and gotchas. For depth, each answer links to the relevant guide.
+
+---
+
+## General
+
+### Does the toolkit store anything?
+
+**No.** No delivery history, no retry queue, no idempotency store by default. The producer retries
+transient failures in-process (bounded, in-memory) and then throws; the consumer returns the right HTTP
+status and lets the sender's retry be the durability mechanism. Durable retry / dead-lettering is your
+responsibility, built on the hooks the toolkit provides. See
+[Architecture → no-storage design](https://github.com/jinternals/webhooks/blob/main/docs/architecture.md#the-no-storage-design).
+
+### Can I use just the consumer, or just the producer?
+
+**Yes.** They're independent libraries that share only `webhooks-core` and meet only on the wire. Depend on
+whichever side(s) you need.
+
+### What are the requirements?
+
+Java 21, Spring Boot 4.2.x, Maven 3.9+. See [Getting started](https://github.com/jinternals/webhooks/blob/main/docs/getting-started.md).
+
+### Do I need `@EnableWebhooks` or component scanning?
+
+**No** for the consumer — it auto-configures on the classpath. The producer needs
+`@EnableWebhookClients(basePackages = …)` so it can discover your `@WebhookClient` interfaces. See
+[Annotations](https://github.com/jinternals/webhooks/blob/main/docs/reference/annotations.md#enablewebhookclients).
+
+---
+
+## Consumer
+
+### A valid webhook returns `400` — why?
+
+Almost always a secret mismatch. The `400` `ProblemDetail` (`type: urn:webhooks:verification-failed`) names the
+cause in its `detail`, and the same cause is recorded as the `reason` tag on the `webhook.verification.failed`
+metric: `signature` / `No matching signature found` (wrong/rotated secret, `endpoint-id` mismatch for `v2a`, or
+tampering), `timestamp` / `Message timestamp too old|new` (clock skew or replay window), `missing-headers` /
+`Missing required headers` (a proxy may be stripping `webhook-*` headers), or `no-secret` / `No webhook secret
+configured for this endpoint`. See
+[HTTP status codes](https://github.com/jinternals/webhooks/blob/main/docs/reference/http-status-codes.md) and
+[Verification & security](https://github.com/jinternals/webhooks/blob/main/docs/guides/verification-and-security.md#signature-verification).
+
+### My handler runs twice for the same event — how do I dedupe?
+
+Senders retry, so the same `webhook-id` can arrive more than once. In order of robustness: (1) make handlers
+idempotent (upsert / dedupe on your own key) — always recommended; (2) enable best-effort in-memory dedupe
+(`in-memory-idempotency: true`) — per-instance, lossy on restart; (3) replace the `IdempotencyGuard` bean
+with a shared store (Redis/DB). See [Consumer guide → idempotency](https://github.com/jinternals/webhooks/blob/main/docs/guides/consumer.md#idempotency-optional-in-memory).
+
+### Why `204` and not `200`?
+
+A webhook receiver has nothing to return; `204 No Content` is the honest "accepted, nothing to say." See
+[HTTP status codes](https://github.com/jinternals/webhooks/blob/main/docs/reference/http-status-codes.md#why-these-choices).
+
+### I get `204` for an event I don't handle — is that right?
+
+Yes, under the default `ack-and-ignore` unknown-type policy: an unmodelled `type` returns `204` so the sender
+**stops retrying** something you'll never handle. Set `unknown-type-policy: reject` to return `400` instead.
+See [Consumer guide → unknown-type policy](https://github.com/jinternals/webhooks/blob/main/docs/guides/consumer.md#unknown-type-policy).
+
+### How do I validate event payloads?
+
+Annotate your `@WebhookType` event class directly with Jakarta Bean Validation constraints (`@NotBlank`,
+`@Positive`, `@Size`, …) — the event class *is* the schema, and unknown JSON fields in `data` are rejected
+automatically (`400`). See [Consumer guide → payload validation](https://github.com/jinternals/webhooks/blob/main/docs/guides/consumer.md#per-type-payload-validation).
+
+### Should I use `sync` or `async` handlers?
+
+Default to **`sync`** — it makes the sender's retry your durability mechanism (if you can't process it, you
+don't ack it). Use `async` only when handlers are slow and the sender's timeout is tight, accepting that a
+crash after the `204` but before the handler drops that delivery. See
+[Reliability → sync vs async](https://github.com/jinternals/webhooks/blob/main/docs/guides/reliability.md#sync-vs-async-handling).
+
+### How do I keep PII out of my logs?
+
+Mark sensitive event fields with `@Redact` and log `metadata.redactedEvent()` (never the raw event). The
+`webhook-signature`, `authorization`, `proxy-authorization`, and `cookie` headers are already redacted from
+`metadata.headers()`. See
+[Verification & security → redaction](https://github.com/jinternals/webhooks/blob/main/docs/guides/verification-and-security.md#redaction-safe-logging).
+
+---
+
+## Producer
+
+### What happens when a delivery fails?
+
+A fatal `4xx` throws immediately; a retryable `5xx`/`429`/transport error is retried with exponential backoff
+(honoring `Retry-After`) up to `max-attempts`, then throws the last exception to your caller. On abandon, the
+`WebhookDeliveryListener` hook fires once with the send-ready request. See
+[Reliability](https://github.com/jinternals/webhooks/blob/main/docs/guides/reliability.md#producer-retry--backoff).
+
+### Does the producer honor `Retry-After`?
+
+Yes — on a `429`/`503` carrying `Retry-After`, the next wait is `max(exponential, Retry-After)`, clamped to
+`max-backoff`. It only ever raises a wait, so there's no flag to disable it. See
+[Reliability → Retry-After](https://github.com/jinternals/webhooks/blob/main/docs/guides/reliability.md#honoring-retry-after).
+
+### How do I get durable, cross-restart retry?
+
+The built-in retry is in-process only. For delivery that survives a receiver outage beyond the sender's
+budget, capture abandons via `WebhookDeliveryListener` into your own outbox/queue and replay them with your
+own worker. See [Reliability → building durable delivery](https://github.com/jinternals/webhooks/blob/main/docs/guides/reliability.md#building-durable-delivery-on-top).
+
+### Can I send asynchronously / through a queue?
+
+Yes — replace the `WebhookTransport` bean. See
+[Beans & extension points](https://github.com/jinternals/webhooks/blob/main/docs/reference/beans-and-spis.md#producer-spis).
+
+---
+
+## Security
+
+### Is the replay window enabled by default?
+
+**Yes (`5m` tolerance).** Out of the box, `ClockSkewTimestampValidator` rejects captured deliveries outside
+`replay-tolerance` so they cannot be replayed indefinitely. Keep clocks NTP-synced and pair with idempotent
+handlers; only set `replay-window-enabled: false` for offline fixture replay. See
+[Verification & security → replay window](https://github.com/jinternals/webhooks/blob/main/docs/guides/verification-and-security.md#replay-window).
+
+### How do I rotate a secret with no downtime?
+
+Use `additional-secrets`. Add the new secret as an additional on the receiver, dual-sign old+new on the
+producer, promote new + drop old on the receiver, then drop old on the producer — no valid delivery ever
+fails. See [Verification & security → secret rotation](https://github.com/jinternals/webhooks/blob/main/docs/guides/verification-and-security.md#secret-rotation).
+
+### How do I resolve secrets from a secrets manager?
+
+Replace the `SecretProvider<T>` bean (`@Bean SecretProvider<Endpoint>` on the consumer, or
+`@Bean("destinationSecretProvider") SecretProvider<Destination>` on the producer). See
+[Beans & extension points](https://github.com/jinternals/webhooks/blob/main/docs/reference/beans-and-spis.md).
+
+### How do I restrict outbound destinations (SSRF)?
+
+Populate `webhooks.producer.security.allowed-hosts`; a blocked host fails fast before any request. For CIDR /
+DNS-rebind policies, replace the `DestinationUrlValidator` bean. See
+[Verification & security → SSRF guard](https://github.com/jinternals/webhooks/blob/main/docs/guides/verification-and-security.md#destination-url-guard-ssrf).
+
+---
+
+## Observability
+
+### How do I correlate logs for one delivery?
+
+The stable `webhook-id` is on `WebhookMetadata.webhookId()` for every handler, but the toolkit writes
+nothing to the `MDC` — correlation is the application's concern. Bind it (and any trace id) in a servlet
+filter that runs before the webhook controller, then add `%X{webhook.id}` to your log pattern. A runnable
+filter lives in the sample consumer app. See
+[Observability → correlation](https://github.com/jinternals/webhooks/blob/main/docs/guides/observability.md#webhook-id-correlation-app-owned) and
+[SPEC §9b](https://github.com/jinternals/webhooks/blob/main/docs/reference/SPEC.md#9b-correlation--trace-context-app-owned).
+
+### Why don't I see any metrics?
+
+Metrics are opt-in: they require a Micrometer `MeterRegistry` on the classpath (e.g.
+`spring-boot-starter-actuator`). With no registry the toolkit emits nothing. See
+[Observability → opt-in metrics](https://github.com/jinternals/webhooks/blob/main/docs/guides/observability.md#opt-in-metrics).
+
+### What's the difference between delivery lag and event lag?
+
+`deliveryLag = now − webhook-timestamp` (age of this attempt, grows with retries); `eventLag = now −
+body.timestamp` (age of the underlying event, `n/a` if absent). They separate transport delay from event
+staleness. See [Observability → lag](https://github.com/jinternals/webhooks/blob/main/docs/guides/observability.md#delivery-lag--event-lag).
+
+---
+
+## Related
+
+- Full guides by topic → [docs home](https://github.com/jinternals/webhooks/blob/main/docs/README.md)
+- Operational response → [Runbook](https://github.com/jinternals/webhooks/blob/main/docs/operations/runbook.md)
+- Design rationale → [`SPEC.md`](https://github.com/jinternals/webhooks/blob/main/docs/reference/SPEC.md)
+
+---
+
+<!-- source: docs/operations/runbook.md | https://github.com/jinternals/webhooks/blob/main/docs/operations/runbook.md -->
+
+# Runbook
+
+Running the toolkit in production: deployment topology, scaling, failure modes, and what to alert on. The
+toolkit is **stateless**, which makes most of this simpler than a stateful delivery system — but the
+no-storage design puts durable delivery in *your* hands.
+
+> Background: [Architecture → no-storage design](https://github.com/jinternals/webhooks/blob/main/docs/architecture.md#the-no-storage-design) and
+> [Reliability](https://github.com/jinternals/webhooks/blob/main/docs/guides/reliability.md).
+
+---
+
+## Deployment topology
+
+Both sides are ordinary stateless Spring Boot apps. Any instance can handle any request; there is no shared
+delivery state to coordinate.
+
+```mermaid
+flowchart LR
+    Sender["sender app(s)<br/>webhooks-producer"] -->|"HTTPS signed POST"| LB["load balancer"]
+    LB --> R1["receiver #1"]
+    LB --> R2["receiver #2"]
+    LB --> R3["receiver #3"]
+    R1 --> Reg[("MeterRegistry / logs / traces")]
+    R2 --> Reg
+    R3 --> Reg
+    R1 -. "async failures / dead-letter" .-> Store[("your durable store")]
+```
+
+**Text summary.** Senders POST signed webhooks through a load balancer to any receiver instance; receivers
+are interchangeable and share nothing. Observability flows to your backends; any durable retry / dead-letter
+storage is your own, fed by the toolkit's hooks.
+
+### Topology checklist
+
+- **TLS everywhere** — webhooks carry signed but not encrypted payloads; terminate TLS at the edge.
+- **Stateless receivers** — no sticky sessions needed; scale horizontally.
+- **Clock sync (NTP)** — required if the replay window is enabled (timestamps are compared to each node's
+  clock). Skew beyond `replay-tolerance` rejects valid traffic.
+- **Secrets from env / a manager** — never bake secrets into images; inject at runtime.
+
+---
+
+## Scaling
+
+| Dimension | Lever | Notes |
+| --- | --- | --- |
+| Receiver throughput | add instances | stateless → linear; load-balance freely |
+| Handler latency (`sync`) | keep handlers fast | a slow `sync` handler holds the sender's connection |
+| Handler latency (`async`) | `core/max-pool-size`, `queue-capacity` | a full queue applies `CallerRunsPolicy` back-pressure (runs on the request thread) |
+| Body-size exposure | `max-body-size` | lower it if events are small — bounds memory under load |
+| Producer throughput | caller threads | delivery blocks the calling thread during retry/backoff; size caller pools accordingly |
+
+```mermaid
+flowchart TD
+    Load["inbound rate ↑"] --> Q{"handler mode?"}
+    Q -- sync --> Conn["connections held while handling → scale instances / speed up handlers"]
+    Q -- async --> Pool{"pool saturated?"}
+    Pool -- no --> Fine["returns 204 fast"]
+    Pool -- yes --> Back["queue fills → CallerRunsPolicy → request thread runs it (back-pressure)"]
+```
+
+**Text summary.** Under `sync`, inbound rate is bounded by handler speed and instance count. Under `async`,
+the pool absorbs bursts until the queue fills, at which point back-pressure kicks in on the request thread —
+a signal to scale handlers or instances.
+
+---
+
+## Failure modes
+
+| Symptom | Likely cause | Response |
+| --- | --- | --- |
+| `400` spike, `detail` `No matching signature found` (metric `reason=signature`) | wrong/rotated secret on sender; tampering | confirm the sender's secret; check rotation state; both sides should list the other's secret during a roll |
+| `400` spike, `detail` `Message timestamp too old`/`too new` (metric `reason=timestamp`) | clock skew; replayed captures | check NTP on receivers; widen `replay-tolerance` only if justified; investigate replays |
+| `400`, `detail` `Missing required headers` (metric `reason=missing-headers`) | sender not sending the signing headers | fix the sender; confirm no proxy strips `webhook-*` headers |
+| `413` spike | payloads exceed `max-body-size` | raise the limit *deliberately*, or fix the sender's payload size |
+| `500 endpoint not configured` | a path is served but not in `endpoints` | add the endpoint; `validate-secrets-on-startup` catches secret gaps at boot |
+| `500` from handlers (sync) | handler bug / downstream outage | fix the handler; the sender's retry covers the gap meanwhile |
+| rising `webhook_delivery_lag` | sender retrying heavily; receiver slow to accept | scale receivers; check sender health |
+| producer `WebhookDeliveryException` rate | destination down / slow / rejecting | check destination; inspect dead-letter hook output; consider durable replay |
+
+### When a receiver is down longer than the sender retries
+
+The sender's retry budget is finite. If a receiver outage outlasts it, deliveries are lost **unless** you've
+added durability. The pattern:
+
+```mermaid
+flowchart LR
+    P["producer"] -- "abandoned" --> H["WebhookDeliveryListener"]
+    H --> Outbox[("outbox / queue")]
+    Outbox --> W["redelivery worker"]
+    W -- "replay send-ready request" --> Dest["destination (recovered)"]
+```
+
+**Text summary.** Capture abandoned deliveries via `WebhookDeliveryListener` into your own outbox/queue — or
+wire a durable broker on both producer and consumer with fresh per-attempt signing (so delayed retries pass
+the `5m` replay window). See [Zero-webhook-loss queueing (NATS JetStream)](https://github.com/jinternals/webhooks/blob/main/docs/guides/zero-loss-queueing.md)
+and [Reliability → building durable delivery](https://github.com/jinternals/webhooks/blob/main/docs/guides/reliability.md#building-durable-delivery-on-top).
+
+---
+
+## What to alert on
+
+| Alert | Threshold (tune to your traffic) | Why |
+| --- | --- | --- |
+| `webhook_verification_failed_total{reason="signature"}` rate | any sustained non-zero | misconfig or attack — authentic senders don't fail signature checks |
+| `webhook_verification_failed_total{reason="timestamp"}` rate | sustained non-zero (replay window on) | clock drift or replay attempts |
+| `webhook_delivery_lag` p99 | above your SLO | sender retrying / receiver slow |
+| `webhook_handle_duration` p99 (async) | approaching `timeout` | handlers about to be interrupted |
+| async handler failure rate (`HandlerFailureListener`) | any sustained non-zero | failures hidden behind the `204` — only visible here |
+| producer abandon rate (`WebhookDeliveryListener`) | any sustained non-zero | deliveries being dropped — act on dead-letter backlog |
+
+See [Observability → what to monitor](https://github.com/jinternals/webhooks/blob/main/docs/guides/observability.md#what-to-monitor) for the signal catalog.
+
+---
+
+## Operational safety defaults
+
+The shipped defaults are chosen to fail safe:
+
+| Default | Protects against |
+| --- | --- |
+| `validate-secrets-on-startup=true` | a misconfigured secret surfacing as per-request `500`s the sender retries forever |
+| `max-body-size=256KB` | memory/thread exhaustion from oversized POSTs |
+| `in-memory-idempotency-max-size=100000` | a flood of unique `webhook-id`s exhausting memory |
+| bounded retry (`max-attempts=3`) | unbounded in-process retry pinning threads |
+| `jitter=0.5` | synchronized retry storms across instances |
+
+Keep these on unless you have a specific, measured reason to change them.
+
+---
+
+## Related
+
+- Delivery guarantees and the hooks → [Reliability](https://github.com/jinternals/webhooks/blob/main/docs/guides/reliability.md)
+- Signals and dashboards → [Observability](https://github.com/jinternals/webhooks/blob/main/docs/guides/observability.md)
+- Security hardening → [Verification & security](https://github.com/jinternals/webhooks/blob/main/docs/guides/verification-and-security.md)
+- Common questions → [FAQ](https://github.com/jinternals/webhooks/blob/main/docs/operations/faq.md)

@@ -32,6 +32,11 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # AI-readable docs (llmstxt.org): every llms.txt link resolves, every docs/ page is listed, relative doc
+      # links resolve, and the generated llms-full.txt matches the current docs. Runs first: it takes < 1s.
+      - name: Check llms.txt / llms-full.txt are up to date
+        run: python3 scripts/generate_llms_full.py --check
+
       - uses: actions/setup-java@v6
         with:
           distribution: temurin

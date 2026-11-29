@@ -141,4 +141,5 @@ git push origin main
 ## 6. Dependabot & Retiring End-of-Life (EOL) Branches
 
 - **Tracking dependencies on a long-lived `1.x` branch:** When `main` moves to `2.x` (Spring Boot `5.x`), duplicate the `maven` ecosystem block in [`.github/dependabot.yml`](../../.github/dependabot.yml) with `target-branch: "1.x"` and an `ignore` rule for `org.springframework.boot*` `version-update:semver-major` so `1.x` continues receiving Spring Boot `4.x` patch/minor updates automatically.
+- **Pinning AI-assistant URLs when `main` advances to a new major:** On the `1.x` branch, update `BRANCH = "1.x"` in [`scripts/generate_llms_full.py`](../../scripts/generate_llms_full.py), switch the `/main/` raw/tree GitHub URLs in [`llms.txt`](../../llms.txt), [`skills/`](../../skills), and [`README.md`](../../README.md) to `/1.x/`, and rerun `python3 scripts/generate_llms_full.py` so `1.x` users keep reading `1.x` docs.
 - **Retiring an EOL branch:** Add the retired branch name to the `EOL_BRANCHES` repository variable (e.g. `1.0.x,1.1.x`) and update [`SECURITY.md`](../../SECURITY.md).

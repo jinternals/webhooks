@@ -1,0 +1,53 @@
+# Webhooks Toolkit for Spring Boot
+
+> Standard Webhooks–compliant libraries for sending and receiving webhooks in Spring Boot 4.x (Java 21+). Maven coordinates `io.github.jinternals:webhooks-consumer-starter` (receive: verify `v1` HMAC / `v2a` Ed25519 signatures, replay window, strict deserialization, Bean Validation, dispatch to `@WebhookHandler`) and `io.github.jinternals:webhooks-producer-starter` (send: `@WebhookClient` interfaces that build, sign, and deliver with in-process retry). Stateless by design — no persistence.
+
+Key facts for code generation:
+
+- Version line `1.x` targets Spring Boot 4.x only; there is no Spring Boot 3 support.
+- Both sides are auto-configured from the starter dependency. Never write a controller, HMAC code, or HTTP client for webhooks yourself.
+- Events are classes annotated `@WebhookType("type.name")` (package `com.jinternals.webhooks.core.annotations`). The consumer rejects unknown JSON fields in `data`.
+- Consumer: config `webhooks.consumer.endpoints[]` (`path`, `secret`), handler methods annotated `@WebhookHandler` (package `com.jinternals.webhooks.consumer.annotations`) on Spring beans.
+- Producer: config `webhooks.producer.destinations.<name>` (`url`, `secret`), interfaces annotated `@WebhookClient(destination = "<name>")` plus `@EnableWebhookClients` (package `com.jinternals.webhooks.producer.annotations`).
+- Secrets: `whsec_` + Base64 of 24–64 random bytes for HMAC; `whsk_` / `whpk_` Ed25519 private / public keys (also need a matching `endpoint-id`).
+- All docs in one file: [llms-full.txt](https://raw.githubusercontent.com/jinternals/webhooks/main/llms-full.txt)
+
+## Docs
+
+- [Documentation home](https://raw.githubusercontent.com/jinternals/webhooks/main/docs/README.md): map of all documentation and requirements
+- [Getting started](https://raw.githubusercontent.com/jinternals/webhooks/main/docs/getting-started.md): a signed webhook end-to-end — dependency, config, event class, handler, client
+- [Architecture](https://raw.githubusercontent.com/jinternals/webhooks/main/docs/architecture.md): modules, wire format, and the no-storage design
+
+## Guides
+
+- [Consumer guide](https://raw.githubusercontent.com/jinternals/webhooks/main/docs/guides/consumer.md): endpoints, `@WebhookType`, `@WebhookHandler`, validation, unknown-type policy, idempotency
+- [Producer guide](https://raw.githubusercontent.com/jinternals/webhooks/main/docs/guides/producer.md): destinations, `@WebhookClient`, envelope, delivery guarantees, timeouts, SSRF guard
+- [Verification & security](https://raw.githubusercontent.com/jinternals/webhooks/main/docs/guides/verification-and-security.md): `v1` HMAC and `v2a` Ed25519, replay window, secret rotation, redaction
+- [Transport authentication](https://raw.githubusercontent.com/jinternals/webhooks/main/docs/guides/transport-authentication.md): OAuth2 bearer tokens alongside webhook signatures
+- [Reliability](https://raw.githubusercontent.com/jinternals/webhooks/main/docs/guides/reliability.md): retry and backoff, `Retry-After`, sync vs async handlers, dead-letter hooks
+- [Zero-webhook-loss queueing](https://raw.githubusercontent.com/jinternals/webhooks/main/docs/guides/zero-loss-queueing.md): durable delivery and cross-instance idempotency with NATS JetStream
+- [Observability](https://raw.githubusercontent.com/jinternals/webhooks/main/docs/guides/observability.md): logging, correlation, delivery/event lag, metrics, tracing
+
+## Reference
+
+- [Configuration reference](https://raw.githubusercontent.com/jinternals/webhooks/main/docs/reference/configuration.md): every `webhooks.consumer.*` and `webhooks.producer.*` property with type and default
+- [Annotations](https://raw.githubusercontent.com/jinternals/webhooks/main/docs/reference/annotations.md): `@WebhookType`, `@Redact`, `@WebhookHandler`, `@WebhookClient`, `@EnableWebhookClients`, `WebhookMetadata`
+- [Beans & extension points](https://raw.githubusercontent.com/jinternals/webhooks/main/docs/reference/beans-and-spis.md): replaceable beans and SPIs with examples
+- [HTTP status codes](https://raw.githubusercontent.com/jinternals/webhooks/main/docs/reference/http-status-codes.md): what the consumer returns and why
+
+## Operations
+
+- [FAQ](https://raw.githubusercontent.com/jinternals/webhooks/main/docs/operations/faq.md): common questions and gotchas
+- [Runbook](https://raw.githubusercontent.com/jinternals/webhooks/main/docs/operations/runbook.md): deployment, scaling, failure modes, alerting
+
+## Agent Skills
+
+- [webhooks-consumer skill](https://raw.githubusercontent.com/jinternals/webhooks/main/skills/webhooks-consumer/SKILL.md): step-by-step procedure to add webhook receiving to a Spring Boot app
+- [webhooks-producer skill](https://raw.githubusercontent.com/jinternals/webhooks/main/skills/webhooks-producer/SKILL.md): step-by-step procedure to add webhook sending to a Spring Boot app
+
+## Optional
+
+- [Design specification](https://raw.githubusercontent.com/jinternals/webhooks/main/docs/reference/SPEC.md): full internal design spec (large)
+- [Standard Webhooks protocol reference](https://raw.githubusercontent.com/jinternals/webhooks/main/docs/reference/STANDARD_WEBHOOKS.md): headers, signing string, payload format (large)
+- [Releasing & maintenance](https://raw.githubusercontent.com/jinternals/webhooks/main/docs/operations/releasing.md): version lines, release process, security backports
+- [README](https://raw.githubusercontent.com/jinternals/webhooks/main/README.md): project overview and quick reference
