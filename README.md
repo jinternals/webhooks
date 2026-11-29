@@ -55,6 +55,7 @@ see [Replay window](#replay-window)).
 - [Failure hooks (dead-letter capture)](#failure-hooks-dead-letter-capture)
 - [Running the samples](#running-the-samples)
 - [Quality gate](#quality-gate)
+- [Using with AI assistants](#using-with-ai-assistants)
 - [Further reading](#further-reading)
 - [Contributing](#contributing)
 - [License](#license)
@@ -743,6 +744,17 @@ NVD_API_KEY=<key> mvn -Psecurity-scan verify   # an NVD API key avoids download 
 ```
 
 It fails the build on a high/critical finding (CVSS ≥ 7). See [SPEC §19e](./docs/reference/SPEC.md#19e-dependency-vulnerability-scanning).
+
+## Using with AI assistants
+
+The project ships open-standard, tool-agnostic files so AI coding assistants use the library correctly
+instead of guessing:
+
+| File | Standard | Use it for |
+| --- | --- | --- |
+| [`skills/webhooks-consumer`](./skills/webhooks-consumer/SKILL.md), [`skills/webhooks-producer`](./skills/webhooks-producer/SKILL.md) | [Agent Skills](https://agentskills.io) | Step-by-step procedures for adding receiving / sending to *your* app. Copy the folder into your assistant's skills directory (each tool documents its location, e.g. `.agents/skills/` or `~/.<tool>/skills/`). |
+| [`llms.txt`](./llms.txt) / [`llms-full.txt`](./llms-full.txt) | [llms.txt](https://llmstxt.org) | Point any assistant at `https://raw.githubusercontent.com/jinternals/webhooks/main/llms.txt` (index) or `…/llms-full.txt` (all docs in one file). |
+| [`AGENTS.md`](./AGENTS.md) | [AGENTS.md](https://agents.md) | Instructions for agents contributing **to this repository** (build, quality gate, conventions). |
 
 ## Further reading
 

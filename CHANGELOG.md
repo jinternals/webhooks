@@ -8,6 +8,22 @@ generations (`1.x` for Spring Boot `4.x`, `2.x` for Spring Boot `5.x`).
 
 ## [Unreleased]
 
+### Added
+
+- AI-assistant support using open standards only:
+  - `AGENTS.md` ([agents.md](https://agents.md)) — build, quality-gate, and convention guidance for coding agents
+    contributing to this repository.
+  - `skills/webhooks-consumer` and `skills/webhooks-producer` ([Agent Skills](https://agentskills.io)) —
+    step-by-step procedures assistants follow to add webhook receiving / sending to an application.
+  - `llms.txt` and generated `llms-full.txt` ([llms.txt](https://llmstxt.org)), produced by
+    `scripts/generate_llms_full.py`; CI fails if they drift from `docs/`.
+
+### Fixed
+
+- Docs (FAQ, runbook, verification & security guide): a verification `400` reports its cause in the
+  `ProblemDetail` `detail` (e.g. `No matching signature found`); `reason` is the tag on the
+  `webhook.verification.failed` metric, not a response field.
+
 ## [1.0.0] - 2026-11-25
 
 ### Added

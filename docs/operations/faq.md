@@ -35,9 +35,12 @@ Java 21, Spring Boot 4.2.x, Maven 3.9+. See [Getting started](../getting-started
 
 ### A valid webhook returns `400` — why?
 
-Almost always a secret mismatch. The `400` carries a `reason`: `signature` (wrong/rotated secret or
-tampering), `timestamp` (clock skew or replay window), `missing-headers` (a proxy may be stripping
-`webhook-*` headers), or `no-secret` (endpoint secret not configured). See
+Almost always a secret mismatch. The `400` `ProblemDetail` (`type: urn:webhooks:verification-failed`) names the
+cause in its `detail`, and the same cause is recorded as the `reason` tag on the `webhook.verification.failed`
+metric: `signature` / `No matching signature found` (wrong/rotated secret, `endpoint-id` mismatch for `v2a`, or
+tampering), `timestamp` / `Message timestamp too old|new` (clock skew or replay window), `missing-headers` /
+`Missing required headers` (a proxy may be stripping `webhook-*` headers), or `no-secret` / `No webhook secret
+configured for this endpoint`. See
 [HTTP status codes](../reference/http-status-codes.md) and
 [Verification & security](../guides/verification-and-security.md#signature-verification).
 

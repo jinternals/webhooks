@@ -1,0 +1,3 @@
+# Generated file: always LF so `scripts/generate_llms_full.py --check` (a byte comparison) passes on every OS,
+# and mark generated so GitHub collapses it in PR diffs.
+llms-full.txt text eol=lf linguist-generated=true
