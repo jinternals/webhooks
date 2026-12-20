@@ -86,14 +86,14 @@
         <maven-clean-plugin.version>3.5.0</maven-clean-plugin.version>
         <maven-resources-plugin.version>3.5.0</maven-resources-plugin.version>
         <maven-compiler-plugin.version>3.16.0</maven-compiler-plugin.version>
-        <maven-surefire-plugin.version>3.6.1</maven-surefire-plugin.version>
+        <maven-surefire-plugin.version>3.7.0</maven-surefire-plugin.version>
         <maven-jar-plugin.version>3.5.1</maven-jar-plugin.version>
         <maven-install-plugin.version>3.2.0</maven-install-plugin.version>
         <maven-deploy-plugin.version>3.2.0</maven-deploy-plugin.version>
 
         <!-- Quality gate tooling (see SPEC.md §16). -->
         <jacoco.version>0.8.16</jacoco.version>
-        <pitest.version>1.30.2</pitest.version>
+        <pitest.version>1.31.0</pitest.version>
         <pitest-junit5.version>1.2.3</pitest-junit5.version>
         <pitest.threads>4</pitest.threads>
         <!-- Mutation testing is slow (~4 min), so the local `mvn verify` skips it by default and keeps only the
@@ -106,7 +106,7 @@
         <!-- Dependency vulnerability scanning (OWASP dependency-check; see SPEC.md §16, §19e). Opt-in via
              the `security-scan` profile — a full NVD scan is slow and network-bound, so it is kept off the
              default `verify`. -->
-        <dependency-check.version>13.0.0</dependency-check.version>
+        <dependency-check.version>13.1.0</dependency-check.version>
 
         <!-- Release / Maven Central publishing (used only by the `release` profile). -->
         <maven-source-plugin.version>3.4.0</maven-source-plugin.version>
