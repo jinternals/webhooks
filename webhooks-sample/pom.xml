@@ -48,7 +48,7 @@
         <!-- Code formatting, matching the libraries' house style (Palantir Java Format: 4-space, 120-col). -->
         <spotless.version>3.12.0</spotless.version>
         <!-- Compile-time JSpecify nullness verification against the published webhooks-* JARs. -->
-        <errorprone.version>2.53.0</errorprone.version>
+        <errorprone.version>2.54.0</errorprone.version>
         <nullaway.version>0.14.4</nullaway.version>
     </properties>
 
