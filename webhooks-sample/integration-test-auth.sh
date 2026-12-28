@@ -69,7 +69,8 @@ fi
 
 sleep 1
 
-if $COMPOSE logs consumer-auth 2>&1 | grep -q "Authenticated + verified contact.created id=c-auth-1"; then
+CONSUMER_LOGS=$($COMPOSE logs consumer-auth 2>&1)
+if grep -q "Authenticated + verified contact.created id=c-auth-1" <<< "$CONSUMER_LOGS"; then
   check "consumer-auth verified Bearer JWT + webhook-signature and dispatched contact.created" 0
 else
   check "consumer-auth verified Bearer JWT + webhook-signature and dispatched contact.created" 1
