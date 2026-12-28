@@ -6,7 +6,7 @@
 #
 #   docker build -f webhooks-sample/producer-sample/Dockerfile -t webhooks-producer-sample .
 #
-FROM maven:3.9-eclipse-temurin-21 AS build
+FROM maven:3.10.2-eclipse-temurin-27 AS build
 WORKDIR /workspace
 
 # 1) Build + install the libraries into the local repo. The root reactor lists all library modules, so
