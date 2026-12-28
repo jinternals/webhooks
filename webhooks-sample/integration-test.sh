@@ -85,12 +85,15 @@ sleep 2
 
 echo "== Asserting the consumer handled both =="
 # 1) The handler log line proves dispatch reached the @WebhookHandler for both v1 and v2a.
-if $COMPOSE logs consumer 2>&1 | grep -q "contact.created id=c-int-1"; then
+#    Capture logs into a variable rather than piping directly to `grep -q` (under `set -o pipefail`,
+#    an early match causes SIGPIPE/141 on `docker compose logs` and fails the assertion).
+CONSUMER_LOGS=$($COMPOSE logs consumer 2>&1)
+if grep -q "contact.created id=c-int-1" <<< "$CONSUMER_LOGS"; then
   check "consumer dispatched v1 contact.created to its handler (log line)" 0
 else
   check "consumer dispatched v1 contact.created to its handler (log line)" 1
 fi
-if $COMPOSE logs consumer 2>&1 | grep -q "contact.created id=c-int-v2a"; then
+if grep -q "contact.created id=c-int-v2a" <<< "$CONSUMER_LOGS"; then
   check "consumer dispatched v2a contact.created to its handler (log line)" 0
 else
   check "consumer dispatched v2a contact.created to its handler (log line)" 1

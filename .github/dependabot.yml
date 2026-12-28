@@ -18,6 +18,11 @@ updates:
           - "com.diffplug.spotless*"
           - "org.owasp*"
           - "org.sonatype.central*"
+    ignore:
+      # 1.4.x pulls org.bouncycastle:bcprov-jdk18on in compile scope solely for v2a; this library
+      # implements v2a with JDK-native Ed25519 and only uses standardwebhooks for HMAC v1.
+      - dependency-name: "com.standardwebhooks:standardwebhooks"
+        versions: [">= 1.4.0, < 2.0.0"]
 
   # Standalone sample apps
   - package-ecosystem: maven
@@ -39,6 +44,11 @@ updates:
       - /webhooks-sample/producer-auth-sample
     schedule:
       interval: weekly
+    ignore:
+      # Sample Dockerfiles stay on Java 21 LTS to match the library baseline (<java.version>21</java.version>)
+      # and the maven:3.9-eclipse-temurin-21 build stage (25-jre also omits wget used by compose healthchecks).
+      - dependency-name: "eclipse-temurin"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: github-actions
     directory: /

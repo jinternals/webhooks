@@ -58,14 +58,16 @@ else
 fi
 
 echo "== Waiting for relay -> consumer-nats -> inbound worker =="
+CONSUMER_LOGS=""
 for i in $(seq 1 20); do
-  if $COMPOSE logs consumer-nats 2>&1 | grep -q "contact.created processed from NATS inbox id=c-nats-1"; then
+  CONSUMER_LOGS=$($COMPOSE logs consumer-nats 2>&1)
+  if grep -q "contact.created processed from NATS inbox id=c-nats-1" <<< "$CONSUMER_LOGS"; then
     break
   fi
   sleep 1
 done
 
-if $COMPOSE logs consumer-nats 2>&1 | grep -q "contact.created processed from NATS inbox id=c-nats-1"; then
+if grep -q "contact.created processed from NATS inbox id=c-nats-1" <<< "$CONSUMER_LOGS"; then
   check "consumer-nats verified, persisted to NATS inbox, and processed contact.created" 0
 else
   check "consumer-nats verified, persisted to NATS inbox, and processed contact.created" 1
