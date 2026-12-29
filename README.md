@@ -226,8 +226,8 @@ is significant, and the event's `@WebhookType` becomes the envelope's `type`.
 ```java
 @WebhookClient(destination = "crm")
 public interface CrmWebhooks {
-    void contactCreated(ContactCreated event);   // @WebhookType("contact.created")
-    void contactDeleted(ContactDeleted event);
+    void contactCreated(ContactCreated event);                  // @WebhookType("contact.created")
+    WebhookDeliveryResult contactDeleted(ContactDeleted event); // opt-in delivery receipt (webhook-id, status, attempts)
 }
 ```
 
@@ -335,11 +335,11 @@ override the default; no component scan is involved and nothing needs to be disa
 | `IdempotencyGuard` (consumer) | No-op or in-memory | Use Redis or another shared store. See [SPEC §11](./docs/reference/SPEC.md#11-idempotency-without-storage). |
 | `TimestampValidator` (consumer) | No-op or clock-skew per `replay-window-enabled` | Implement a custom timestamp-freshness policy. See [SPEC §8b](./docs/reference/SPEC.md#8b-replay-window-timestamp-freshness). |
 | `WebhookVerifier` (consumer) | `DefaultWebhookVerifier` (`v1` + `v2a`), or no-op per `signature-verification-enabled` | Change the verification scheme (e.g. JWS). See [SPEC §8e](./docs/reference/SPEC.md#8e-asymmetric-verification--ed25519-v2a-whpk_) and [§8f](./docs/reference/SPEC.md#8f-disabling-message-security). |
-| `WebhookTransport` (producer) | `RetryingWebhookTransport` → `InterceptingWebhookTransport` → `RestClientWebhookTransport` | Send asynchronously, through a queue, or with a different delivery/retry policy. To add **transport auth**, publish a `WebhookRequestInterceptor` instead so retry + the SSRF guard remain. See [SPEC §19](./docs/reference/SPEC.md#19-producer--annotation-driven-sending). |
+| `WebhookTransport` (producer) | `RetryingWebhookTransport` → `InterceptingWebhookTransport` → `RestClientWebhookTransport` | Send asynchronously, through a queue, or with a different delivery/retry policy. Implement `OutcomeAwareWebhookTransport` if a custom transport wants to report `TransportOutcome` (`attempts`, `statusCode`). To add **transport auth**, publish a `WebhookRequestInterceptor` instead so retry + the SSRF guard remain. See [SPEC §19](./docs/reference/SPEC.md#19-producer--annotation-driven-sending). |
 | `WebhookRequestInterceptor` (producer, 0..n) | None | Add outbound request headers — an OAuth2 `Authorization: Bearer` token (transport auth), tenancy, tracing — inside the transport chain. See [Transport authentication](./docs/guides/transport-authentication.md). |
 | `WebhookSigner` (producer) | `DefaultWebhookSigner` (`v1` + `v2a`), or no-op per `signing-enabled` | Change the signing scheme. See [SPEC §19h](./docs/reference/SPEC.md#19h-disabling-message-signing) and [§19i](./docs/reference/SPEC.md#19i-asymmetric-signing--ed25519-v2a-whsk_). |
 | `DestinationUrlValidator` (producer) | Allow-all, or host allow-list per `security.allowed-hosts` | Implement a custom outbound-URL policy (CIDR ranges, private-IP / DNS-rebind blocking). See [SPEC §19d](./docs/reference/SPEC.md#19d-destination-url-guard-ssrf). |
-| `WebhookDeliveryListener` (producer) | No-op | Capture an abandoned outbound delivery (fatal `4xx` or retries exhausted) in a dead-letter store or alert. See [SPEC §20.5](./docs/reference/SPEC.md#205-failure-hooks-dead-letter-capture). |
+| `WebhookDeliveryListener` (producer) | No-op | Capture an abandoned outbound delivery (`onDeliveryFailed`) in a dead-letter store or alert, and optionally observe successful deliveries (`default onDeliverySucceeded(WebhookDeliveryResult)`). See [SPEC §20.5](./docs/reference/SPEC.md#205-failure-hooks-dead-letter-capture). |
 | `HandlerFailureListener` (consumer) | No-op | Capture an `async` handler that threw or timed out (the `204` was already sent). See [SPEC §20.5](./docs/reference/SPEC.md#205-failure-hooks-dead-letter-capture). |
 | `WebhookMetrics` (consumer) | `MicrometerWebhookMetrics` (if `MeterRegistry` present) or no-op | Emit receive/lag/failure metrics to a custom telemetry backend. |
 | `MetadataContributor` (consumer, additive) | None | Copy vendor headers into `meta.attribute(...)`; any number may be registered. |
@@ -361,7 +361,7 @@ Each operation produces a single observation that yields both a metric (a timer)
 | Operation | Observation | Metric (timer) | Span | Instrumented method |
 | --- | --- | --- | --- | --- |
 | Receive | `webhook.receive` | `webhook.receive` | `webhook receive` | `WebhookDispatcher#dispatch` (consumer) |
-| Send | `webhook.send` | `webhook.send` | `webhook send` | `WebhookPublisher#publish` (producer) |
+| Send | `webhook.send` | `webhook.send` | `webhook send` | `WebhookPublisher#publish` / `publishWithResult` (producer) |
 
 Each timer exposes the standard Micrometer timer series. For example, through
 `micrometer-registry-prometheus` the `webhook.receive` timer is reported as:

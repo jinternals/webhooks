@@ -644,4 +644,45 @@ class RetryingWebhookTransportTest {
         assertThat(deadLetters).hasSize(1);
         assertThat(deadLetters.get(0).reason()).isEqualTo(DeliveryFailure.Reason.FATAL);
     }
+
+    @Test
+    void sendWithOutcomeAndSendPerAttemptWithOutcomeReportAttemptsAndStatus() {
+        AtomicInteger calls = new AtomicInteger();
+        OutcomeAwareWebhookTransport delegate = new OutcomeAwareWebhookTransport() {
+            @Override
+            public void send(String url, Map<String, List<String>> headers, String body) {
+                throw new AssertionError("sendWithOutcome should be used");
+            }
+
+            @Override
+            public TransportOutcome sendWithOutcome(String url, Map<String, List<String>> headers, String body) {
+                assertThat(headers).isEqualTo(HEADERS);
+                if (calls.incrementAndGet() == 1) {
+                    throw new WebhookDeliveryException("transient", 503);
+                }
+                return TransportOutcome.ofHttpStatus(202);
+            }
+        };
+
+        TransportOutcome perAttemptOutcome =
+                retrying(delegate, retry(3)).sendPerAttemptWithOutcome(URL, "msg_1", () -> HEADERS, BODY);
+        assertThat(perAttemptOutcome.attempts()).isEqualTo(2);
+        assertThat(perAttemptOutcome.statusCode()).contains(202);
+
+        calls.set(1); // succeed on first attempt now
+        TransportOutcome directOutcome = retrying(delegate, retry(3)).sendWithOutcome(URL, HEADERS, BODY);
+        assertThat(directOutcome.attempts()).isEqualTo(1);
+        assertThat(directOutcome.statusCode()).contains(202);
+    }
+
+    @Test
+    void sendWithOutcomeFallsBackToEmptyStatusWhenOutcomeAwareDelegateReturnsNull() {
+        OutcomeAwareWebhookTransport nullReturningDelegate =
+                org.mockito.Mockito.mock(OutcomeAwareWebhookTransport.class);
+
+        TransportOutcome outcome = retrying(nullReturningDelegate, retry(2)).sendWithOutcome(URL, HEADERS, BODY);
+
+        assertThat(outcome.attempts()).isEqualTo(1);
+        assertThat(outcome.statusCode()).isEmpty();
+    }
 }

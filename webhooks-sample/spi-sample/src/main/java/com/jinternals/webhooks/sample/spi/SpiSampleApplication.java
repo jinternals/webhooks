@@ -18,6 +18,7 @@ import com.jinternals.webhooks.producer.transport.DeliveryFailure;
 import com.jinternals.webhooks.producer.transport.SafeUrl;
 import com.jinternals.webhooks.producer.transport.WebhookDeliveryException;
 import com.jinternals.webhooks.producer.transport.WebhookDeliveryListener;
+import com.jinternals.webhooks.producer.transport.WebhookDeliveryResult;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentLinkedDeque;
@@ -78,7 +79,7 @@ public class SpiSampleApplication {
 
     @WebhookClient(destination = "crm")
     public interface CrmWebhooks {
-        void contactCreated(ContactCreated event);
+        WebhookDeliveryResult contactCreated(ContactCreated event);
     }
 
     /** Consumer {@code SecretProvider<Endpoint>} resolving current + previous secrets dynamically. */
@@ -124,10 +125,20 @@ public class SpiSampleApplication {
     @Component
     public static class RecordedHooks implements HandlerFailureListener, WebhookDeliveryListener {
         private static final int MAX_RETAINED = 1_000;
+        private final ConcurrentLinkedDeque<WebhookDeliveryResult> deliverySuccesses = new ConcurrentLinkedDeque<>();
+        private final AtomicInteger deliverySuccessCount = new AtomicInteger();
         private final ConcurrentLinkedDeque<DeliveryFailure> deliveryFailures = new ConcurrentLinkedDeque<>();
         private final AtomicInteger deliveryFailureCount = new AtomicInteger();
         private final ConcurrentLinkedDeque<String> asyncHandlerFailures = new ConcurrentLinkedDeque<>();
         private final AtomicInteger asyncFailureCount = new AtomicInteger();
+
+        @Override
+        public void onDeliverySucceeded(WebhookDeliveryResult result) {
+            deliverySuccesses.addLast(result);
+            if (deliverySuccessCount.incrementAndGet() > MAX_RETAINED && deliverySuccesses.pollFirst() != null) {
+                deliverySuccessCount.decrementAndGet();
+            }
+        }
 
         @Override
         public void onDeliveryFailed(DeliveryFailure failure) {
@@ -153,6 +164,15 @@ public class SpiSampleApplication {
             if (asyncFailureCount.incrementAndGet() > MAX_RETAINED && asyncHandlerFailures.pollFirst() != null) {
                 asyncFailureCount.decrementAndGet();
             }
+        }
+
+        public List<WebhookDeliveryResult> deliverySuccesses() {
+            return List.copyOf(deliverySuccesses);
+        }
+
+        public void clearDeliverySuccesses() {
+            deliverySuccesses.clear();
+            deliverySuccessCount.set(0);
         }
 
         public List<DeliveryFailure> deliveryFailures() {

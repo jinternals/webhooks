@@ -116,13 +116,14 @@ import com.jinternals.webhooks.producer.annotations.WebhookClient;
 @WebhookClient(destination = "crm")
 public interface CrmWebhooks {
     void send(ContactCreated event);
-    void send(ContactUpdated event);   // overloads route by the event's @WebhookType
+    WebhookDeliveryResult send(ContactUpdated event);   // opt-in delivery receipt
 }
 ```
 
 - `destination` names an entry under `webhooks.producer.destinations.*`.
+- Methods take exactly one `@WebhookType` event parameter and return either `void` or `WebhookDeliveryResult` (`messageId`, `type`, `destination`, `url`, `timestamp`, `attempts`, `Optional<Integer> statusCode`).
 - Inject it like any bean; calling a method builds, signs, and delivers (with retry).
-- A failed delivery throws `WebhookDeliveryException` to your caller (and fires the dead-letter hook).
+- A failed delivery throws `WebhookDeliveryException` to your caller (and fires `WebhookDeliveryListener.onDeliveryFailed`); `WebhookDeliveryResult` is only returned on success.
 
 See the [Producer guide](../guides/producer.md) and [Reliability](../guides/reliability.md).
 

@@ -14,9 +14,10 @@ import org.springframework.boot.builder.SpringApplicationBuilder;
 
 /**
  * Startup validation of {@code @WebhookClient} method signatures (SPEC.md §19). A client method must take
- * exactly one {@code @WebhookType}-annotated event argument and return {@code void}; a malformed client fails the
- * context eagerly at registration rather than at first call. Each case boots a tiny app and asserts the
- * refresh fails with the expected {@link IllegalStateException} message.
+ * exactly one {@code @WebhookType}-annotated event argument and return {@code void} or
+ * {@code WebhookDeliveryResult}; a malformed client fails the context eagerly at registration rather than at
+ * first call. Each case boots a tiny app and asserts the refresh fails with the expected
+ * {@link InvalidWebhookClientException} message.
  */
 class WebhookClientValidationTest {
 

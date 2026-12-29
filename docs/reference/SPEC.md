@@ -1073,7 +1073,7 @@ host app's normal Boot auto-configuration:
 | Observation | `@Observed` site | Metric | Span |
 | --- | --- | --- | --- |
 | `webhook.receive` | `WebhookDispatcher#dispatch` (consumer) | `webhook.receive` timer | `webhook receive` |
-| `webhook.send` | `WebhookPublisher#publish` (producer) | `webhook.send` timer | `webhook send` |
+| `webhook.send` | `WebhookPublisher#publish` / `publishWithResult` (producer) | `webhook.send` timer | `webhook send` |
 
 Each metric is a standard Micrometer **timer**, so it exposes count/sum/max (e.g. under Prometheus:
 `webhook_receive_seconds_count` / `_sum` / `_max`, and the matching `webhook_send_seconds_*`) plus the
@@ -1172,7 +1172,8 @@ webhooks/                              # parent POM (pom packaging), shared depe
 │   ├── secret/           ConfigDestinationSecretProvider implements SecretProvider<Destination>
 │   ├── security/         DestinationUrlValidator, AllowAllDestinationUrlValidator, AllowListDestinationUrlValidator
 │   ├── sign/             WebhookSigner, DefaultWebhookSigner, HmacWebhookSigner, Ed25519WebhookSigner, NoOpWebhookSigner
-│   ├── transport/        WebhookTransport, AttemptAwareWebhookTransport, RetryingWebhookTransport,
+│   ├── transport/        WebhookTransport, AttemptAwareWebhookTransport, OutcomeAwareWebhookTransport,
+│   │                     TransportOutcome, WebhookDeliveryResult, RetryingWebhookTransport,
 │   │                     InterceptingWebhookTransport, RestClientWebhookTransport, WebhookRequestInterceptor,
 │   │                     WebhookDeliveryListener, DeliveryFailure, WebhookDeliveryException, SafeUrl
 │   ├── client/           WebhookPublisher (@Observed "webhook.send" build+sign+send engine, §13), WebhookClientInvocationHandler
@@ -1557,10 +1558,15 @@ public class ContactCreated { private String id; private String name; /* … */ 
 
 @WebhookClient(destination = "crm")
 public interface CrmWebhooks {
-    void contactCreated(ContactCreated event);   // type derived from @WebhookType
-    void contactDeleted(ContactDeleted event);
+    void contactCreated(ContactCreated event);                  // type derived from @WebhookType
+    WebhookDeliveryResult contactDeleted(ContactDeleted event); // opt-in delivery receipt (webhook-id, status, attempts)
 }
 ```
+
+Methods take a single `@WebhookType`-annotated event and return either `void` (fire-and-forget) or
+`WebhookDeliveryResult` (`messageId`, `type`, `destination`, `url`, `timestamp`, `attempts`,
+`Optional<Integer> statusCode`). Failures always throw `WebhookDeliveryException` rather than returning a
+failed result.
 
 ```java
 @Autowired CrmWebhooks crm;
@@ -1613,8 +1619,11 @@ The engine behind every proxy is stateless and thread-safe. For each call it:
    secret), or Ed25519 over `SHA-256(endpoint_id.id.timestamp.payload)` for a `whsk_` private key (`v2a`) —
    once per resolved secret, combining the results into one space-separated `webhook-signature` value
    (**dual-signing**, §19a);
-6. sends via `WebhookTransport` (`AttemptAwareWebhookTransport` refreshes `webhook-timestamp` and
-   `webhook-signature` on each retry attempt while preserving `webhook-id` and the serialized envelope).
+6. sends via `WebhookTransport` (`OutcomeAwareWebhookTransport` / `AttemptAwareWebhookTransport` refreshes
+   `webhook-timestamp` and `webhook-signature` on each retry attempt while preserving `webhook-id` and the
+   serialized envelope, and reports `TransportOutcome(attempts, statusCode)`), assembles
+   `WebhookDeliveryResult`, invokes `WebhookDeliveryListener#onDeliverySucceeded` (isolated), and returns the
+   receipt from `publishWithResult` (while `publish` remains `void` for binary compatibility).
 
 ### Extension points (all `@ConditionalOnMissingBean`)
 
@@ -2039,13 +2048,15 @@ be captured — persisted to a dead-letter store, alerted on, or enqueued for ma
 core taking on any state. Both are `@ConditionalOnMissingBean`, so publishing your own `@Bean` replaces
 the no-op.
 
-**Producer — `WebhookDeliveryListener`.** Fires **once per delivery**, at the moment the toolkit stops
-trying (a fatal `4xx`, or a retryable failure whose `max-attempts` are exhausted — see
-`RetryingWebhookTransport`), immediately *before* the `WebhookDeliveryException` is rethrown to the
-caller. The callback receives a `DeliveryFailure` carrying the send-ready signed request (url, headers,
+**Producer — `WebhookDeliveryListener`.** Fires `onDeliveryFailed(DeliveryFailure)` **once per delivery**,
+at the moment the toolkit stops trying (a fatal `4xx`, or a retryable failure whose `max-attempts` are
+exhausted — see `RetryingWebhookTransport`), immediately *before* the `WebhookDeliveryException` is rethrown
+to the caller. The callback receives a `DeliveryFailure` carrying the send-ready signed request (url, headers,
 body), the attempt count, and the last exception — everything needed to persist and replay it later.
 Intermediate retry attempts are not reported here (they are logged at `WARN`); this is the final-failure
-signal only.
+signal only. An optional `default void onDeliverySucceeded(WebhookDeliveryResult)` hook also fires once on
+successful delivery (isolated in `try/catch` so a throwing listener never turns a successful delivery into a
+failure).
 
 ```java
 @Bean

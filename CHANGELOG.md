@@ -10,6 +10,17 @@ generations (`1.x` for Spring Boot `4.x`, `2.x` for Spring Boot `5.x`).
 
 ### Added
 
+- Opt-in delivery receipt on the producer (`#30`):
+  - New immutable `WebhookDeliveryResult(messageId, type, destination, url, timestamp, attempts, statusCode)`
+    record (`url` sanitized on construction via `SafeUrl.sanitize`, `attempts >= 1`, and
+    `Optional<Integer> statusCode` matching `WebhookDeliveryException.getStatusCode()`).
+  - `@WebhookClient` methods may now return `WebhookDeliveryResult` in addition to `void`; `WebhookPublisher`
+    adds `publishWithResult(String, Object)` while keeping `publish(String, Object)` `void` for binary
+    compatibility. Failures still throw `WebhookDeliveryException`.
+  - New opt-in `OutcomeAwareWebhookTransport` / `TransportOutcome` SPI implemented by the default HTTP,
+    intercepting, and retrying transports so existing `WebhookTransport` beans and mocks stay compatible.
+  - Added `default void onDeliverySucceeded(WebhookDeliveryResult)` on `WebhookDeliveryListener` (isolated
+    in `try/catch`, matching `onDeliveryFailed`).
 - AI-assistant support using open standards only:
   - `AGENTS.md` ([agents.md](https://agents.md)) — build, quality-gate, and convention guidance for coding agents
     contributing to this repository.

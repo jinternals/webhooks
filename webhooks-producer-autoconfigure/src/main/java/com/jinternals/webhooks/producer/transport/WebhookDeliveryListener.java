@@ -1,24 +1,25 @@
 package com.jinternals.webhooks.producer.transport;
 
 /**
- * Dead-letter / failure hook for outbound deliveries the toolkit has <strong>given up on</strong> (see
- * SPEC.md §20). The toolkit itself holds no storage, so an exhausted or fatal delivery is otherwise only
- * rethrown to the caller and logged; this SPI is the single point where a host can capture that failure —
- * persist it to a dead-letter store, raise an alert, or enqueue it for manual replay — without the core
- * taking on any state.
+ * Outbound delivery lifecycle hook for the stateless producer (see SPEC.md §20).
  *
- * <p>It fires <strong>once per delivery</strong>, at the moment the toolkit stops trying (a fatal
- * {@code 4xx}, or a retryable failure whose {@code max-attempts} are exhausted — see
- * {@link RetryingWebhookTransport}), immediately <em>before</em> the exception is rethrown to the caller.
- * Intermediate retry attempts are not reported here (they are logged at {@code WARN}); this is the
- * final-failure signal only.
+ * <ul>
+ *   <li>{@link #onDeliveryFailed(DeliveryFailure)} is the dead-letter hook: it fires <strong>once per
+ *       delivery</strong> at the moment {@link RetryingWebhookTransport} stops trying (a fatal {@code 4xx}
+ *       or a retryable failure whose {@code max-attempts} are exhausted), immediately <em>before</em> the
+ *       exception is rethrown to the caller. Intermediate retry attempts are not reported here (they are
+ *       logged at {@code WARN}).</li>
+ *   <li>{@link #onDeliverySucceeded(WebhookDeliveryResult)} is an optional {@code default} hook invoked once
+ *       by {@link com.jinternals.webhooks.producer.client.WebhookPublisher} when a delivery succeeds (either
+ *       a {@code 2xx} HTTP response or acceptance by a custom/queue transport).</li>
+ * </ul>
  *
  * <p>The default is {@link NoOpWebhookDeliveryListener}; publish a {@code @Bean WebhookDeliveryListener}
- * to receive the callback (it is {@code @ConditionalOnMissingBean}).
+ * to receive callbacks (it is {@code @ConditionalOnMissingBean}).
  *
- * <p><strong>Contract.</strong> Implementations should be fast and must not throw: a listener that throws
- * would mask the original {@link WebhookDeliveryException}. The toolkit isolates the callback so a
- * misbehaving listener cannot change the caller-visible outcome.
+ * <p><strong>Contract.</strong> Implementations should be fast and must not throw: the toolkit isolates both
+ * callbacks so a misbehaving listener cannot mask the original {@link WebhookDeliveryException} or turn a
+ * successful delivery into a failure.
  */
 @FunctionalInterface
 public interface WebhookDeliveryListener {
@@ -29,4 +30,16 @@ public interface WebhookDeliveryListener {
      * @param failure the abandoned delivery (signed request, attempt count, last cause)
      */
     void onDeliveryFailed(DeliveryFailure failure);
+
+    /**
+     * Optional hook invoked once when a delivery succeeds (either a {@code 2xx} HTTP response or acceptance
+     * by a custom/queue transport). Defaults to a no-op so {@link WebhookDeliveryListener} remains a
+     * {@link FunctionalInterface} and existing implementations stay source- and binary-compatible.
+     *
+     * <p>Like {@link #onDeliveryFailed}, implementations should be fast and must not throw; the toolkit
+     * isolates any thrown exception so a misbehaving listener cannot turn a successful delivery into a failure.
+     *
+     * @param result the immutable delivery receipt
+     */
+    default void onDeliverySucceeded(WebhookDeliveryResult result) {}
 }

@@ -27,8 +27,10 @@ public class WebhookClientFailureAnalyzer extends AbstractFailureAnalyzer<Invali
                     + "webhooks.producer.destinations.<destination> (url + secret).";
         }
         return "Change the method so it takes exactly one @WebhookType-annotated event argument and "
-                + "returns void, e.g.  void " + cause.getMethod().getName()
-                + "(MyEvent event);  — a webhook publish is fire-and-forget, so success is a normal "
-                + "return and failure is a thrown WebhookDeliveryException (there is no value to return).";
+                + "returns void or WebhookDeliveryResult, e.g.  void "
+                + cause.getMethod().getName()
+                + "(MyEvent event);  or  WebhookDeliveryResult "
+                + cause.getMethod().getName()
+                + "(MyEvent event);  — failures are thrown as WebhookDeliveryException, not returned.";
     }
 }

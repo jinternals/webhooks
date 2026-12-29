@@ -7,6 +7,7 @@ import com.jinternals.webhooks.consumer.idempotency.IdempotencyGuard;
 import com.jinternals.webhooks.producer.config.WebhookProducerProperties;
 import com.jinternals.webhooks.producer.security.DestinationUrlValidator;
 import com.jinternals.webhooks.producer.transport.WebhookDeliveryException;
+import com.jinternals.webhooks.producer.transport.WebhookDeliveryResult;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -42,6 +43,7 @@ class SpiSampleApplicationTest {
     void pointProducerAtRandomLocalPort() {
         producerProperties.getDestinations().get("crm").setUrl("http://127.0.0.1:" + port + "/webhooks/crm");
         contactHandlers.clear();
+        recordedHooks.clearDeliverySuccesses();
     }
 
     @Test
@@ -49,11 +51,19 @@ class SpiSampleApplicationTest {
         assertThat(idempotencyGuard).isInstanceOf(SharedStoreIdempotencyGuard.class);
         assertThat(urlValidator).isInstanceOf(PrivateIpBlockingUrlValidator.class);
 
-        crmWebhooks.contactCreated(
+        WebhookDeliveryResult result = crmWebhooks.contactCreated(
                 new SpiSampleApplication.ContactCreated("c-spi-1", "Ada Lovelace", "ada@example.com"));
 
         assertThat(contactHandlers.received()).hasSize(1);
         assertThat(contactHandlers.received().get(0).redactedEvent()).contains("***REDACTED***");
+        assertThat(result.messageId())
+                .startsWith("msg_")
+                .isEqualTo(contactHandlers.received().get(0).webhookId());
+        assertThat(result.type()).isEqualTo("contact.created");
+        assertThat(result.destination()).isEqualTo("crm");
+        assertThat(result.attempts()).isEqualTo(1);
+        assertThat(result.statusCode()).contains(204);
+        assertThat(recordedHooks.deliverySuccesses()).containsExactly(result);
     }
 
     @Test

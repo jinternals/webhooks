@@ -113,7 +113,7 @@ public class Application {}
 
 - `@EnableWebhookClients` is **required** — without it no client bean exists.
 - Prefer `clients = …` (explicit, no scanning). With no attributes it scans the annotated class's package.
-- Methods return `void` and take exactly one `@WebhookType` event.
+- Methods take exactly one `@WebhookType` event and return `void` (fire-and-forget) or `WebhookDeliveryResult` (`1.1.0+`, opt-in receipt with `messageId`, `timestamp`, `attempts`, and `Optional<Integer> statusCode`). Failures still throw `WebhookDeliveryException`.
 
 ## Step 5 — Inject, call, and handle failure
 
@@ -205,7 +205,7 @@ webhooks:
 | Symptom | Likely cause → fix |
 | --- | --- |
 | `NoSuchBeanDefinitionException` for the client | Missing `@EnableWebhookClients`, or it doesn't cover the interface's package. |
-| Boot fails with `InvalidWebhookClientException` | A `@WebhookClient` is not an interface or has a blank `destination`, or a method doesn't return `void`, doesn't take exactly one argument, or its argument class lacks `@WebhookType` (or has a blank value). The message names the interface or method. |
+| Boot fails with `InvalidWebhookClientException` | A `@WebhookClient` is not an interface or has a blank `destination`, or a method doesn't return `void` or `WebhookDeliveryResult`, doesn't take exactly one argument, or its argument class lacks `@WebhookType` (or has a blank value). The message names the interface or method. |
 | Boot fails on a destination (`validate-destinations-on-startup`, on by default) | Missing/invalid `url` (needs `http`/`https` and a host); host not in `security.allowed-hosts`; missing or malformed `secret` (including unset `${…}` in `@SpringBootTest` — Step 2); a `whpk_` **public** key on the producer (use the `whsk_` private key); or a `whsk_` destination with a missing `endpoint-id` or one containing `.`. |
 | `IllegalArgumentException: Unknown webhook destination` on send | The name in `@WebhookClient(destination = …)` has no entry under `webhooks.producer.destinations` (checked at call time, not at boot). |
 | `WebhookDeliveryException` with `e.getStatusCode()` empty | Network / transport failure (connection refused, DNS/TLS error, `connect-timeout` / `read-timeout` exceeded across attempts), or URL rejected at send time by `security.allowed-hosts` / custom `DestinationUrlValidator`. Inspect `e.getCause()`. |

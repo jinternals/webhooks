@@ -249,6 +249,16 @@ class RestClientWebhookTransportTest {
     }
 
     @Test
+    void sendWithOutcomeReturnsHttpStatusCodeOnSuccess() {
+        server.expect(requestTo(URL)).andRespond(withStatus(HttpStatus.ACCEPTED));
+
+        TransportOutcome outcome = transport.sendWithOutcome(URL, HEADERS, "{\"a\":1}");
+
+        assertThat(outcome).isEqualTo(TransportOutcome.ofHttpStatus(202));
+        server.verify();
+    }
+
+    @Test
     void throwsDeliveryExceptionOnTransportError() {
         // No server set up on this builder -> connection/transport error surfaces as RestClientException.
         RestClient bareClient = RestClient.builder().build();

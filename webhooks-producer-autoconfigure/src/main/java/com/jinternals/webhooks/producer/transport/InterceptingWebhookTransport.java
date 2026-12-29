@@ -20,7 +20,7 @@ import java.util.Map;
  * than delivering with no headers (which would strip the signed {@code webhook-*} headers and fail
  * verification at the receiver).
  */
-public class InterceptingWebhookTransport implements WebhookTransport {
+public class InterceptingWebhookTransport implements OutcomeAwareWebhookTransport {
 
     private final WebhookTransport delegate;
     private final List<WebhookRequestInterceptor> interceptors;
@@ -32,6 +32,11 @@ public class InterceptingWebhookTransport implements WebhookTransport {
 
     @Override
     public void send(String url, Map<String, List<String>> headers, String body) {
+        sendWithOutcome(url, headers, body);
+    }
+
+    @Override
+    public TransportOutcome sendWithOutcome(String url, Map<String, List<String>> headers, String body) {
         Map<String, List<String>> current = headers;
         for (WebhookRequestInterceptor interceptor : interceptors) {
             Map<String, List<String>> next = interceptor.intercept(url, current, body);
@@ -41,6 +46,11 @@ public class InterceptingWebhookTransport implements WebhookTransport {
             }
             current = next;
         }
+        if (delegate instanceof OutcomeAwareWebhookTransport outcomeAware) {
+            TransportOutcome reported = outcomeAware.sendWithOutcome(url, current, body);
+            return reported != null ? reported : TransportOutcome.accepted();
+        }
         delegate.send(url, current, body);
+        return TransportOutcome.accepted();
     }
 }

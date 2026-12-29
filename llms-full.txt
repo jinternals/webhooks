@@ -750,7 +750,7 @@ event — its `@WebhookType` value becomes the envelope `type`.
 @WebhookClient(destination = "crm")
 public interface CrmWebhooks {
     void send(ContactCreated event);
-    void send(ContactUpdated event);     // overloads route by the event's @WebhookType
+    WebhookDeliveryResult send(ContactUpdated event); // opt-in delivery receipt (webhook-id, status, attempts)
 }
 ```
 
@@ -807,7 +807,7 @@ Delivery is synchronous from the caller's perspective, with **in-process** retry
 
 | Result | Behavior |
 | --- | --- |
-| `2xx` | Returns normally — delivered. |
+| `2xx` (or accepted by a custom/queue transport) | Returns normally (`void` or `WebhookDeliveryResult`) and invokes `WebhookDeliveryListener.onDeliverySucceeded`. |
 | Retryable (`5xx`, `429`, transport error) | Retried with exponential backoff (honors `Retry-After`) up to `max-attempts`, then throws. |
 | Fatal (`4xx` other than `429`, or SSRF-blocked URL) | Throws immediately — never retried. |
 
@@ -859,7 +859,7 @@ Replace any part of the chain with your own `@Bean`:
 | `WebhookSigner` | change the signing scheme. |
 | `@Bean("destinationSecretProvider") SecretProvider<Destination>` | resolve secrets from a secrets manager; **must** be named `destinationSecretProvider` so it backs off the default without colliding with the consumer's `SecretProvider<Endpoint>`. |
 | `DestinationUrlValidator` | implement a custom outbound-URL policy (CIDR, DNS-rebind blocking). |
-| `WebhookDeliveryListener` | capture abandoned deliveries in a dead-letter store. |
+| `WebhookDeliveryListener` | capture abandoned deliveries in a dead-letter store (`onDeliveryFailed`) and optionally observe successful deliveries (`onDeliverySucceeded`). |
 
 See [Beans & extension points](https://github.com/jinternals/webhooks/blob/main/docs/reference/beans-and-spis.md).
 
@@ -1637,7 +1637,8 @@ flowchart TD
 **Text summary.** A fatal `4xx` abandons immediately (`reason=FATAL`, `attempts=1`); a retryable failure
 retries to `max-attempts` then abandons (`reason=EXHAUSTED`). Either way `onDeliveryFailed` fires **once**
 with a `DeliveryFailure` carrying the send-ready signed request, the attempt count, and the last cause — then
-the exception is rethrown.
+the exception is rethrown. You can also override the optional `default void onDeliverySucceeded(WebhookDeliveryResult)`
+method on `WebhookDeliveryListener` to observe successful deliveries (`messageId`, `attempts`, `statusCode`).
 
 ```java
 @Bean
@@ -2436,13 +2437,14 @@ import com.jinternals.webhooks.producer.annotations.WebhookClient;
 @WebhookClient(destination = "crm")
 public interface CrmWebhooks {
     void send(ContactCreated event);
-    void send(ContactUpdated event);   // overloads route by the event's @WebhookType
+    WebhookDeliveryResult send(ContactUpdated event);   // opt-in delivery receipt
 }
 ```
 
 - `destination` names an entry under `webhooks.producer.destinations.*`.
+- Methods take exactly one `@WebhookType` event parameter and return either `void` or `WebhookDeliveryResult` (`messageId`, `type`, `destination`, `url`, `timestamp`, `attempts`, `Optional<Integer> statusCode`).
 - Inject it like any bean; calling a method builds, signs, and delivers (with retry).
-- A failed delivery throws `WebhookDeliveryException` to your caller (and fires the dead-letter hook).
+- A failed delivery throws `WebhookDeliveryException` to your caller (and fires `WebhookDeliveryListener.onDeliveryFailed`); `WebhookDeliveryResult` is only returned on success.
 
 See the [Producer guide](https://github.com/jinternals/webhooks/blob/main/docs/guides/producer.md) and [Reliability](https://github.com/jinternals/webhooks/blob/main/docs/guides/reliability.md).
 
@@ -2619,14 +2621,14 @@ Sample implementation: [`SampleMetadataContributor.java`](https://github.com/jin
 
 | Bean / SPI | Default | Replace / add to… |
 | --- | --- | --- |
-| `WebhookTransport` / `AttemptAwareWebhookTransport` | `RetryingWebhookTransport` → `InterceptingWebhookTransport` → `RestClientWebhookTransport` | deliver asynchronously, through a queue, or with a custom retry policy. Implement `AttemptAwareWebhookTransport` when retrying in-process so each attempt refreshes `webhook-timestamp` and `webhook-signature` while preserving `webhook-id` and the JSON envelope `timestamp`. **To add an auth header, add a `WebhookRequestInterceptor` instead** (keeps retry + the SSRF guard). |
+| `WebhookTransport` / `AttemptAwareWebhookTransport` / `OutcomeAwareWebhookTransport` | `RetryingWebhookTransport` → `InterceptingWebhookTransport` → `RestClientWebhookTransport` | deliver asynchronously, through a queue, or with a custom retry policy. Implement `AttemptAwareWebhookTransport` when retrying in-process so each attempt refreshes `webhook-timestamp` and `webhook-signature` while preserving `webhook-id` and the JSON envelope `timestamp`. Implement `OutcomeAwareWebhookTransport` if a custom transport wants to report `TransportOutcome` (`attempts`, `statusCode`); plain `WebhookTransport` beans work unchanged with `statusCode = Optional.empty()`. **To add an auth header, add a `WebhookRequestInterceptor` instead** (keeps retry + the SSRF guard). |
 | `WebhookRequestInterceptor` (`0..n`, additive) | *(none)* | shape the outbound request — add an `Authorization` bearer token (OAuth2 transport auth), tenancy, or tracing headers. Applied per attempt inside the transport chain in `@Order` order. See [Transport authentication](https://github.com/jinternals/webhooks/blob/main/docs/guides/transport-authentication.md). |
 | `RestClient` (`@Bean("webhookProducerRestClient")`) | timeouts from `webhooks.producer.http`, redirects disabled | tune HTTP: proxies, TLS, connection pooling. **Matched by bean name `webhookProducerRestClient`.** |
 | `WebhookSigner` | `DefaultWebhookSigner` — selects `v1` HMAC (`whsec_`) or `v2a` Ed25519 (`whsk_`) per secret by prefix, dual-signs on rotation; or `NoOpWebhookSigner` when `signing-enabled=false` | change the signing scheme (e.g. JWS). Both built-in schemes need no bean swap — just the secret prefix ([asymmetric](https://github.com/jinternals/webhooks/blob/main/docs/guides/verification-and-security.md#asymmetric-signatures-ed25519-v2a)). See [disabling signing](https://github.com/jinternals/webhooks/blob/main/docs/guides/verification-and-security.md#disabling-signing). |
 | `SecretProvider<Destination>` (`@Bean("destinationSecretProvider")`) | `ConfigDestinationSecretProvider` | resolve signing secrets from a secrets manager. **Must be named `destinationSecretProvider`** so it never collides with the consumer's `SecretProvider<Endpoint>` when both starters share an app. |
 | `DestinationUrlValidator` | `AllowAllDestinationUrlValidator`, or `AllowListDestinationUrlValidator` when `security.allowed-hosts` is non-empty | custom outbound policy (CIDR blocks, private-IP / DNS-rebind protection). |
 | `DestinationValidator` | validates every destination URL (`http`/`https` + host + URL guard) and secret at startup | customize startup destination validation (or set `validate-destinations-on-startup=false`). |
-| `WebhookDeliveryListener` | `NoOpWebhookDeliveryListener` | capture abandoned deliveries (dead-letter, alert, enqueue for replay). See [Reliability](https://github.com/jinternals/webhooks/blob/main/docs/guides/reliability.md#producer-hook--webhookdeliverylistener). |
+| `WebhookDeliveryListener` | `NoOpWebhookDeliveryListener` | capture abandoned deliveries (`onDeliveryFailed` — dead-letter, alert, enqueue for replay) and optionally observe successful deliveries (`default onDeliverySucceeded(WebhookDeliveryResult)`). See [Reliability](https://github.com/jinternals/webhooks/blob/main/docs/guides/reliability.md#producer-hook--webhookdeliverylistener). |
 
 ### Example — producer secrets from a manager
 

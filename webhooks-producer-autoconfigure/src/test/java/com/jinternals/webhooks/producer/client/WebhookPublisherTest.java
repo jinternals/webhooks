@@ -461,4 +461,110 @@ class WebhookPublisherTest {
         org.mockito.Mockito.verify(signer, org.mockito.Mockito.never())
                 .sign(anyString(), org.mockito.ArgumentMatchers.any(), anyString(), anyLong(), anyString());
     }
+
+    @Test
+    void publishWithResultReturnsDeliveryReceiptAndNotifiesListenerOnSuccess() {
+        java.time.Instant fixedNow = java.time.Instant.parse("2026-12-28T10:15:30Z");
+        java.time.Clock fixedClock = java.time.Clock.fixed(fixedNow, java.time.ZoneOffset.UTC);
+        when(secretProvider.secretsFor(crm)).thenReturn(List.of("whsec_abc"));
+        when(signer.sign(eq("whsec_abc"), isNull(), anyString(), anyLong(), anyString()))
+                .thenReturn("v1,sig");
+
+        com.jinternals.webhooks.producer.transport.OutcomeAwareWebhookTransport outcomeTransport =
+                new com.jinternals.webhooks.producer.transport.OutcomeAwareWebhookTransport() {
+                    @Override
+                    public void send(String url, Map<String, List<String>> headers, String body) {
+                        throw new AssertionError("sendPerAttemptWithOutcome should be used");
+                    }
+
+                    @Override
+                    public com.jinternals.webhooks.producer.transport.TransportOutcome sendWithOutcome(
+                            String url, Map<String, List<String>> headers, String body) {
+                        return new com.jinternals.webhooks.producer.transport.TransportOutcome(
+                                2, java.util.Optional.of(202));
+                    }
+                };
+
+        java.util.concurrent.atomic.AtomicReference<com.jinternals.webhooks.producer.transport.WebhookDeliveryResult>
+                observed = new java.util.concurrent.atomic.AtomicReference<>();
+        com.jinternals.webhooks.producer.transport.WebhookDeliveryListener listener =
+                new com.jinternals.webhooks.producer.transport.WebhookDeliveryListener() {
+                    @Override
+                    public void onDeliveryFailed(com.jinternals.webhooks.producer.transport.DeliveryFailure failure) {
+                        throw new AssertionError("onDeliveryFailed must not fire on success");
+                    }
+
+                    @Override
+                    public void onDeliverySucceeded(
+                            com.jinternals.webhooks.producer.transport.WebhookDeliveryResult result) {
+                        observed.set(result);
+                    }
+                };
+
+        WebhookPublisher resultPublisher = new WebhookPublisher(
+                objectMapper, signer, outcomeTransport, secretProvider, properties, fixedClock, listener);
+        com.jinternals.webhooks.producer.transport.WebhookDeliveryResult result =
+                resultPublisher.publishWithResult("crm", new ContactCreated());
+
+        assertThat(result.messageId()).startsWith("msg_");
+        assertThat(result.type()).isEqualTo("contact.created");
+        assertThat(result.destination()).isEqualTo("crm");
+        assertThat(result.url()).isEqualTo("https://crm.example.com/webhooks");
+        assertThat(result.timestamp()).isEqualTo(fixedNow);
+        assertThat(result.attempts()).isEqualTo(2);
+        assertThat(result.statusCode()).contains(202);
+        assertThat(observed.get()).isEqualTo(result);
+    }
+
+    @Test
+    void publishWithResultIsolatesThrowingSuccessListenerAndStillReturnsResult() {
+        when(secretProvider.secretsFor(crm)).thenReturn(List.of("whsec_abc"));
+        when(signer.sign(eq("whsec_abc"), isNull(), anyString(), anyLong(), anyString()))
+                .thenReturn("v1,sig");
+
+        com.jinternals.webhooks.producer.transport.WebhookDeliveryListener throwingListener =
+                new com.jinternals.webhooks.producer.transport.WebhookDeliveryListener() {
+                    @Override
+                    public void onDeliveryFailed(com.jinternals.webhooks.producer.transport.DeliveryFailure failure) {}
+
+                    @Override
+                    public void onDeliverySucceeded(
+                            com.jinternals.webhooks.producer.transport.WebhookDeliveryResult result) {
+                        throw new RuntimeException("listener boom");
+                    }
+                };
+
+        WebhookPublisher resilientPublisher = new WebhookPublisher(
+                objectMapper,
+                signer,
+                transport,
+                secretProvider,
+                properties,
+                java.time.Clock.systemUTC(),
+                throwingListener);
+
+        com.jinternals.webhooks.producer.transport.WebhookDeliveryResult result =
+                resilientPublisher.publishWithResult("crm", new ContactCreated());
+
+        assertThat(result.attempts()).isEqualTo(1);
+        assertThat(result.statusCode()).isEmpty();
+    }
+
+    @Test
+    void publishWithResultFallsBackToAcceptedWhenOutcomeAwareTransportReturnsNull() {
+        when(secretProvider.secretsFor(crm)).thenReturn(List.of("whsec_abc"));
+        when(signer.sign(eq("whsec_abc"), isNull(), anyString(), anyLong(), anyString()))
+                .thenReturn("v1,sig");
+
+        com.jinternals.webhooks.producer.transport.OutcomeAwareWebhookTransport nullOutcomeTransport =
+                org.mockito.Mockito.mock(com.jinternals.webhooks.producer.transport.OutcomeAwareWebhookTransport.class);
+        WebhookPublisher p =
+                new WebhookPublisher(objectMapper, signer, nullOutcomeTransport, secretProvider, properties);
+
+        com.jinternals.webhooks.producer.transport.WebhookDeliveryResult result =
+                p.publishWithResult("crm", new ContactCreated());
+
+        assertThat(result.attempts()).isEqualTo(1);
+        assertThat(result.statusCode()).isEmpty();
+    }
 }

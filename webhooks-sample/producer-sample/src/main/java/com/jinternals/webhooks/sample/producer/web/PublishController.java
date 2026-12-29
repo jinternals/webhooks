@@ -1,6 +1,7 @@
 package com.jinternals.webhooks.sample.producer.web;
 
 import com.jinternals.webhooks.producer.transport.WebhookDeliveryException;
+import com.jinternals.webhooks.producer.transport.WebhookDeliveryResult;
 import com.jinternals.webhooks.sample.producer.client.CrmWebhooks;
 import com.jinternals.webhooks.sample.producer.client.CrmWebhooksV2a;
 import com.jinternals.webhooks.sample.producer.events.ContactCreated;
@@ -56,13 +57,24 @@ public class PublishController {
     /** Send a {@code contact.created} webhook signed with {@code v1} (symmetric HMAC). */
     @PostMapping("/publish/contact-created")
     public ResponseEntity<String> publishContactCreated(@RequestBody ContactCreated event) {
-        return publish("v1", event, crmWebhooks::contactCreated);
+        return publish("v1", event, e -> {
+            WebhookDeliveryResult result = crmWebhooks.contactCreated(e);
+            log.info(
+                    "published contact.created (v1) for id={} messageId={} status={} attempts={}",
+                    e.getId(),
+                    result.messageId(),
+                    result.statusCode().orElse(0),
+                    result.attempts());
+        });
     }
 
     /** Send a {@code contact.created} webhook signed with {@code v2a} (asymmetric Ed25519). */
     @PostMapping("/publish/contact-created-v2a")
     public ResponseEntity<String> publishContactCreatedV2a(@RequestBody ContactCreated event) {
-        return publish("v2a", event, crmWebhooksV2a::contactCreated);
+        return publish("v2a", event, e -> {
+            crmWebhooksV2a.contactCreated(e);
+            log.info("published contact.created (v2a) for id={}", e.getId());
+        });
     }
 
     private ResponseEntity<String> publish(String scheme, ContactCreated event, ContactSender sender) {
@@ -71,7 +83,6 @@ public class PublishController {
         MDC.put(TraceHeaderWebhookInterceptor.TRACE_MDC_KEY, UUID.randomUUID().toString());
         try {
             sender.send(event);
-            log.info("published contact.created ({}) for id={}", scheme, event.getId());
             return ResponseEntity.accepted().body("published");
         } catch (WebhookDeliveryException e) {
             // In-process retries (if retryable) were exhausted or fatal — report upstream to the caller.
