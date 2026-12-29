@@ -5,12 +5,16 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 
 import com.jinternals.webhooks.producer.transport.WebhookDeliveryException;
+import com.jinternals.webhooks.producer.transport.WebhookDeliveryResult;
 import com.jinternals.webhooks.sample.producer.client.CrmWebhooks;
 import com.jinternals.webhooks.sample.producer.client.CrmWebhooksV2a;
 import com.jinternals.webhooks.sample.producer.events.ContactCreated;
 import com.jinternals.webhooks.sample.producer.support.LogCapture;
+import java.time.Instant;
+import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -32,6 +36,15 @@ class PublishControllerTest {
     @Test
     void publishesViaTheV1ClientAndReturns202() {
         ContactCreated event = event("c-1");
+        when(crmWebhooks.contactCreated(event))
+                .thenReturn(new WebhookDeliveryResult(
+                        "msg_test",
+                        "contact.created",
+                        "demo",
+                        "http://localhost:9091/webhooks/crm",
+                        Instant.parse("2026-12-28T10:00:00Z"),
+                        1,
+                        Optional.of(204)));
 
         try (LogCapture logs = LogCapture.forClass(PublishController.class)) {
             ResponseEntity<String> response = controller.publishContactCreated(event);
@@ -40,7 +53,8 @@ class PublishControllerTest {
             verifyNoInteractions(crmWebhooksV2a); // …and the v2a client is NOT
             assertThat(response.getStatusCode()).isEqualTo(HttpStatus.ACCEPTED);
             assertThat(response.getBody()).isEqualTo("published");
-            assertThat(logs.lastFormattedMessage()).contains("published contact.created", "v1", "c-1");
+            assertThat(logs.lastFormattedMessage())
+                    .contains("published contact.created", "v1", "c-1", "msg_test", "status=204");
         }
     }
 

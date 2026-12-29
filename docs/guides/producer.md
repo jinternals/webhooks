@@ -57,7 +57,7 @@ event — its `@WebhookType` value becomes the envelope `type`.
 @WebhookClient(destination = "crm")
 public interface CrmWebhooks {
     void send(ContactCreated event);
-    void send(ContactUpdated event);     // overloads route by the event's @WebhookType
+    WebhookDeliveryResult send(ContactUpdated event); // opt-in delivery receipt (webhook-id, status, attempts)
 }
 ```
 
@@ -114,7 +114,7 @@ Delivery is synchronous from the caller's perspective, with **in-process** retry
 
 | Result | Behavior |
 | --- | --- |
-| `2xx` | Returns normally — delivered. |
+| `2xx` (or accepted by a custom/queue transport) | Returns normally (`void` or `WebhookDeliveryResult`) and invokes `WebhookDeliveryListener.onDeliverySucceeded`. |
 | Retryable (`5xx`, `429`, transport error) | Retried with exponential backoff (honors `Retry-After`) up to `max-attempts`, then throws. |
 | Fatal (`4xx` other than `429`, or SSRF-blocked URL) | Throws immediately — never retried. |
 
@@ -166,7 +166,7 @@ Replace any part of the chain with your own `@Bean`:
 | `WebhookSigner` | change the signing scheme. |
 | `@Bean("destinationSecretProvider") SecretProvider<Destination>` | resolve secrets from a secrets manager; **must** be named `destinationSecretProvider` so it backs off the default without colliding with the consumer's `SecretProvider<Endpoint>`. |
 | `DestinationUrlValidator` | implement a custom outbound-URL policy (CIDR, DNS-rebind blocking). |
-| `WebhookDeliveryListener` | capture abandoned deliveries in a dead-letter store. |
+| `WebhookDeliveryListener` | capture abandoned deliveries in a dead-letter store (`onDeliveryFailed`) and optionally observe successful deliveries (`onDeliverySucceeded`). |
 
 See [Beans & extension points](../reference/beans-and-spis.md).
 

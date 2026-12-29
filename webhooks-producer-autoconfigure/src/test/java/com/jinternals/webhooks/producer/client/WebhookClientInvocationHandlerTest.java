@@ -7,9 +7,13 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 
+import com.jinternals.webhooks.producer.transport.WebhookDeliveryResult;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
+import java.time.Instant;
+import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -20,6 +24,8 @@ class WebhookClientInvocationHandlerTest {
 
     interface SampleClient {
         void send(Object event);
+
+        WebhookDeliveryResult sendWithResult(Object event);
     }
 
     interface DefaultMethodClient {
@@ -45,6 +51,26 @@ class WebhookClientInvocationHandlerTest {
 
         assertThat(result).isNull();
         verify(publisher).publish(eq("crm"), any());
+    }
+
+    @Test
+    void returnsDeliveryResultForResultReturningClientMethod() throws Throwable {
+        Method sendWithResult = SampleClient.class.getMethod("sendWithResult", Object.class);
+        Object event = new Object();
+        WebhookDeliveryResult expected = new WebhookDeliveryResult(
+                "msg_1",
+                "contact.created",
+                "crm",
+                "https://crm.example.com/webhooks",
+                Instant.parse("2026-12-28T10:00:00Z"),
+                1,
+                Optional.of(202));
+        when(publisher.publishWithResult("crm", event)).thenReturn(expected);
+
+        Object result = handler.invoke(new Object(), sendWithResult, new Object[] {event});
+
+        assertThat(result).isSameAs(expected);
+        verify(publisher).publishWithResult("crm", event);
     }
 
     @Test

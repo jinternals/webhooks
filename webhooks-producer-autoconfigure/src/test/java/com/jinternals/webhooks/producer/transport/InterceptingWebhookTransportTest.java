@@ -153,4 +153,34 @@ class InterceptingWebhookTransportTest {
         assertThat(delegate.url).isEqualTo("https://x.example.com/p");
         assertThat(delegate.body).isEqualTo("{\"k\":true}");
     }
+
+    @Test
+    void sendWithOutcomeForwardsOutcomeAwareDelegateAndFallsBackForPlainTransport() {
+        OutcomeAwareWebhookTransport outcomeDelegate = new OutcomeAwareWebhookTransport() {
+            @Override
+            public void send(String url, Map<String, List<String>> headers, String body) {
+                throw new AssertionError("sendWithOutcome should be used");
+            }
+
+            @Override
+            public TransportOutcome sendWithOutcome(String url, Map<String, List<String>> headers, String body) {
+                return TransportOutcome.ofHttpStatus(202);
+            }
+        };
+        InterceptingWebhookTransport outcomeTransport = new InterceptingWebhookTransport(outcomeDelegate, List.of());
+        assertThat(outcomeTransport.sendWithOutcome("https://x.example.com/p", Map.of(), "{}"))
+                .isEqualTo(TransportOutcome.ofHttpStatus(202));
+
+        RecordingTransport plainDelegate = new RecordingTransport();
+        InterceptingWebhookTransport plainTransport = new InterceptingWebhookTransport(plainDelegate, List.of());
+        assertThat(plainTransport.sendWithOutcome("https://x.example.com/p", Map.of(), "{}"))
+                .isEqualTo(TransportOutcome.accepted());
+        assertThat(plainDelegate.sends).isEqualTo(1);
+
+        OutcomeAwareWebhookTransport nullOutcomeDelegate = org.mockito.Mockito.mock(OutcomeAwareWebhookTransport.class);
+        InterceptingWebhookTransport nullOutcomeTransport =
+                new InterceptingWebhookTransport(nullOutcomeDelegate, List.of());
+        assertThat(nullOutcomeTransport.sendWithOutcome("https://x.example.com/p", Map.of(), "{}"))
+                .isEqualTo(TransportOutcome.accepted());
+    }
 }

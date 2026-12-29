@@ -184,7 +184,8 @@ flowchart TD
 **Text summary.** A fatal `4xx` abandons immediately (`reason=FATAL`, `attempts=1`); a retryable failure
 retries to `max-attempts` then abandons (`reason=EXHAUSTED`). Either way `onDeliveryFailed` fires **once**
 with a `DeliveryFailure` carrying the send-ready signed request, the attempt count, and the last cause — then
-the exception is rethrown.
+the exception is rethrown. You can also override the optional `default void onDeliverySucceeded(WebhookDeliveryResult)`
+method on `WebhookDeliveryListener` to observe successful deliveries (`messageId`, `attempts`, `statusCode`).
 
 ```java
 @Bean

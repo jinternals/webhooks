@@ -349,19 +349,33 @@ class WebhookProducerAutoConfigurationTest {
         props.getDestinations().put("crm", crm);
 
         WebhookTransport recordingTransport = mock(WebhookTransport.class);
+        java.util.concurrent.atomic.AtomicReference<com.jinternals.webhooks.producer.transport.WebhookDeliveryResult>
+                succeeded = new java.util.concurrent.atomic.AtomicReference<>();
+        WebhookDeliveryListener recordingListener = new WebhookDeliveryListener() {
+            @Override
+            public void onDeliveryFailed(com.jinternals.webhooks.producer.transport.DeliveryFailure failure) {}
+
+            @Override
+            public void onDeliverySucceeded(com.jinternals.webhooks.producer.transport.WebhookDeliveryResult result) {
+                succeeded.set(result);
+            }
+        };
         WebhookPublisher publisher = autoConfig.webhookPublisher(
                 new JsonMapper(),
                 new DefaultWebhookSigner(),
                 recordingTransport,
                 destinationSecretProviderOf(null),
                 props,
-                emptyClockProvider());
+                emptyClockProvider(),
+                recordingListener);
         publisher.publish("crm", new SampleEvent());
         org.mockito.Mockito.verify(recordingTransport)
                 .send(
                         org.mockito.ArgumentMatchers.eq("https://crm.example.com/webhooks"),
                         org.mockito.ArgumentMatchers.any(),
                         org.mockito.ArgumentMatchers.anyString());
+        assertThat(succeeded.get()).isNotNull();
+        assertThat(succeeded.get().destination()).isEqualTo("crm");
 
         // Exercise destinationValidator's ConfigDestinationSecretProvider::new fallback too!
         DestinationValidator defaultValidator = autoConfig.webhookDestinationValidator(
@@ -523,6 +537,38 @@ class WebhookProducerAutoConfigurationTest {
                 .run(ctx -> {
                     assertThat(ctx).hasNotFailed();
                     assertThat(ctx).hasSingleBean(WebhookPublisher.class);
+                });
+    }
+
+    @Test
+    void wiresCustomDeliveryListenerIntoAutoConfiguredWebhookPublisher() {
+        java.util.concurrent.atomic.AtomicReference<com.jinternals.webhooks.producer.transport.WebhookDeliveryResult>
+                captured = new java.util.concurrent.atomic.AtomicReference<>();
+        WebhookDeliveryListener customListener = new WebhookDeliveryListener() {
+            @Override
+            public void onDeliveryFailed(com.jinternals.webhooks.producer.transport.DeliveryFailure failure) {}
+
+            @Override
+            public void onDeliverySucceeded(com.jinternals.webhooks.producer.transport.WebhookDeliveryResult result) {
+                captured.set(result);
+            }
+        };
+
+        new org.springframework.boot.test.context.runner.ApplicationContextRunner()
+                .withConfiguration(org.springframework.boot.autoconfigure.AutoConfigurations.of(
+                        WebhookProducerAutoConfiguration.class, JacksonAutoConfiguration.class))
+                .withBean(WebhookDeliveryListener.class, () -> customListener)
+                .withBean(WebhookTransport.class, () -> (url, headers, body) -> {})
+                .withPropertyValues(
+                        "webhooks.producer.destinations.crm.url=https://crm.example.com/webhooks",
+                        "webhooks.producer.destinations.crm.secret=whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw")
+                .run(ctx -> {
+                    assertThat(ctx).hasNotFailed();
+                    com.jinternals.webhooks.producer.transport.WebhookDeliveryResult result =
+                            ctx.getBean(WebhookPublisher.class).publishWithResult("crm", new SampleEvent());
+                    assertThat(captured.get()).isEqualTo(result);
+                    assertThat(result.destination()).isEqualTo("crm");
+                    assertThat(result.statusCode()).isEmpty();
                 });
     }
 }

@@ -3,6 +3,7 @@ package com.jinternals.webhooks.producer.client.registrar;
 import com.jinternals.webhooks.core.annotations.WebhookType;
 import com.jinternals.webhooks.producer.annotations.EnableWebhookClients;
 import com.jinternals.webhooks.producer.annotations.WebhookClient;
+import com.jinternals.webhooks.producer.transport.WebhookDeliveryResult;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.LinkedHashSet;
@@ -134,10 +135,10 @@ public class WebhookClientRegistrar implements ImportBeanDefinitionRegistrar {
 
     /**
      * Eagerly validate every webhook method of a {@code @WebhookClient} interface. Each must take exactly one
-     * {@code @WebhookType}-annotated event parameter and return {@code void}: a webhook publish is fire-and-forget,
-     * its success/failure surfaced by a thrown exception (see SPEC.md §19), so there is no value to return —
-     * a non-void method would always yield {@code null} (and a primitive return would fail with an NPE).
-     * This mirrors the consumer's eager {@code @WebhookHandler} signature validation.
+     * {@code @WebhookType}-annotated event parameter and return {@code void} (fire-and-forget) or
+     * {@link WebhookDeliveryResult} (opt-in delivery receipt; see SPEC.md §19). Failures are always thrown as
+     * {@code WebhookDeliveryException}, never returned. This mirrors the consumer's eager
+     * {@code @WebhookHandler} signature validation.
      *
      * <p>Iterates {@link Class#getMethods()} (not just {@code getDeclaredMethods()}) so inherited abstract
      * webhook methods from super-interfaces are validated too, deduplicating by signature so a method an
@@ -206,11 +207,11 @@ public class WebhookClientRegistrar implements ImportBeanDefinitionRegistrar {
             throw new InvalidWebhookClientException(
                     method, "parameter " + params[0].getName() + " has a blank @WebhookType value.");
         }
-        if (method.getReturnType() != void.class) {
+        if (method.getReturnType() != void.class && method.getReturnType() != WebhookDeliveryResult.class) {
             throw new InvalidWebhookClientException(
                     method,
-                    "must return void (a webhook publish is fire-and-forget; failures are thrown, not "
-                            + "returned), but returns " + method.getReturnType().getName() + ".");
+                    "must return void or WebhookDeliveryResult (failures are thrown, not returned), " + "but returns "
+                            + method.getReturnType().getName() + ".");
         }
     }
 

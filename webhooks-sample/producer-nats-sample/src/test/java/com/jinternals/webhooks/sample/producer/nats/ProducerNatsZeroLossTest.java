@@ -175,9 +175,14 @@ class ProducerNatsZeroLossTest {
         deliveredHeaders.clear();
         deliveredBodies.clear();
 
-        // 1) Caller publishes -> persisted into NATS JetStream immediately
+        // 1) Caller publishes -> persisted into NATS JetStream immediately (queue-backed transport: empty HTTP status)
         epochSeconds.set(1_700_000_000L);
-        crmWebhooks.contactCreated(new ContactCreated("c-1", "Ada Lovelace", "ada@example.com"));
+        var receipt = crmWebhooks.contactCreated(new ContactCreated("c-1", "Ada Lovelace", "ada@example.com"));
+        assertThat(receipt.messageId()).startsWith("msg_");
+        assertThat(receipt.type()).isEqualTo("contact.created");
+        assertThat(receipt.destination()).isEqualTo("crm");
+        assertThat(receipt.attempts()).isEqualTo(1);
+        assertThat(receipt.statusCode()).isEmpty();
         assertThat(natsState.outboundPayloads).hasSize(1);
         byte[] storedPayload = natsState.outboundPayloads.get(0);
 
@@ -196,10 +201,10 @@ class ProducerNatsZeroLossTest {
         relayWorker.deliverOne(attempt2);
         verify(attempt2).ackSync(Duration.ofSeconds(2));
 
-        // Both attempts carried the SAME webhook-id and body, but a FRESH webhook-timestamp and webhook-signature!
+        // Both attempts carried the SAME webhook-id (matching the receipt) and body, but a FRESH timestamp & signature!
         assertThat(deliveredHeaders).hasSize(2);
-        assertThat(deliveredHeaders.get(1).get("Webhook-id"))
-                .isEqualTo(deliveredHeaders.get(0).get("Webhook-id"));
+        assertThat(deliveredHeaders.get(0).get("Webhook-id")).containsExactly(receipt.messageId());
+        assertThat(deliveredHeaders.get(1).get("Webhook-id")).containsExactly(receipt.messageId());
         assertThat(deliveredHeaders.get(0).get("Webhook-timestamp")).containsExactly("1700000000");
         assertThat(deliveredHeaders.get(1).get("Webhook-timestamp")).containsExactly("1700001800");
         assertThat(deliveredHeaders.get(1).get("Webhook-signature"))

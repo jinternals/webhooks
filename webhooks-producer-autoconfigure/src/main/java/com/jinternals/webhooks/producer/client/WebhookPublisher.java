@@ -8,6 +8,11 @@ import com.jinternals.webhooks.producer.config.WebhookProducerProperties;
 import com.jinternals.webhooks.producer.config.WebhookProducerProperties.Destination;
 import com.jinternals.webhooks.producer.sign.WebhookSigner;
 import com.jinternals.webhooks.producer.transport.AttemptAwareWebhookTransport;
+import com.jinternals.webhooks.producer.transport.NoOpWebhookDeliveryListener;
+import com.jinternals.webhooks.producer.transport.OutcomeAwareWebhookTransport;
+import com.jinternals.webhooks.producer.transport.TransportOutcome;
+import com.jinternals.webhooks.producer.transport.WebhookDeliveryListener;
+import com.jinternals.webhooks.producer.transport.WebhookDeliveryResult;
 import com.jinternals.webhooks.producer.transport.WebhookTransport;
 import io.micrometer.observation.annotation.Observed;
 import java.time.Clock;
@@ -19,6 +24,8 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.function.Supplier;
 import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.ObjectMapper;
 
@@ -37,12 +44,15 @@ import tools.jackson.databind.ObjectMapper;
  */
 public class WebhookPublisher {
 
+    private static final Logger log = LoggerFactory.getLogger(WebhookPublisher.class);
+
     private final ObjectMapper objectMapper;
     private final WebhookSigner signer;
     private final WebhookTransport transport;
     private final SecretProvider<Destination> secretProvider;
     private final WebhookProducerProperties properties;
     private final Clock clock;
+    private final WebhookDeliveryListener deliveryListener;
     private final ConcurrentMap<Class<?>, String> eventTypes = new ConcurrentHashMap<>();
 
     public WebhookPublisher(
@@ -61,12 +71,24 @@ public class WebhookPublisher {
             SecretProvider<Destination> secretProvider,
             WebhookProducerProperties properties,
             Clock clock) {
+        this(objectMapper, signer, transport, secretProvider, properties, clock, new NoOpWebhookDeliveryListener());
+    }
+
+    public WebhookPublisher(
+            ObjectMapper objectMapper,
+            WebhookSigner signer,
+            WebhookTransport transport,
+            SecretProvider<Destination> secretProvider,
+            WebhookProducerProperties properties,
+            Clock clock,
+            WebhookDeliveryListener deliveryListener) {
         this.objectMapper = objectMapper;
         this.signer = signer;
         this.transport = transport;
         this.secretProvider = secretProvider;
         this.properties = properties;
         this.clock = clock;
+        this.deliveryListener = deliveryListener;
     }
 
     /**
@@ -86,6 +108,28 @@ public class WebhookPublisher {
      */
     @Observed(name = "webhook.send", contextualName = "webhook send")
     public void publish(String destinationName, Object event) {
+        doPublish(destinationName, event);
+    }
+
+    /**
+     * Build, sign, and send the event to the named destination, returning an immutable
+     * {@link WebhookDeliveryResult} receipt on success. Failures still fire
+     * {@link WebhookDeliveryListener#onDeliveryFailed} and throw
+     * {@link com.jinternals.webhooks.producer.transport.WebhookDeliveryException}.
+     *
+     * @param destinationName the {@code webhooks.producer.destinations.<name>} to publish to
+     * @param event           a {@code @WebhookType}-annotated event object
+     * @return the delivery receipt (generated {@code webhook-id}, timestamp, attempt count, and optional
+     *         HTTP {@code 2xx} status)
+     * @throws IllegalArgumentException if the destination is unknown or the event lacks {@code @WebhookType}
+     * @throws IllegalStateException    if the payload cannot be serialized
+     */
+    @Observed(name = "webhook.send", contextualName = "webhook send")
+    public WebhookDeliveryResult publishWithResult(String destinationName, Object event) {
+        return doPublish(destinationName, event);
+    }
+
+    private WebhookDeliveryResult doPublish(String destinationName, Object event) {
         if (event == null) {
             throw new IllegalArgumentException(
                     "Cannot publish a null event to webhook destination: " + destinationName);
@@ -110,10 +154,40 @@ public class WebhookPublisher {
             headersSupplier = () -> unsignedHeaders(messageId);
         }
 
-        if (transport instanceof AttemptAwareWebhookTransport attemptAware) {
+        TransportOutcome outcome;
+        if (transport instanceof OutcomeAwareWebhookTransport outcomeAware) {
+            TransportOutcome reported =
+                    outcomeAware.sendPerAttemptWithOutcome(destination.getUrl(), messageId, headersSupplier, body);
+            outcome = reported != null ? reported : TransportOutcome.accepted();
+        } else if (transport instanceof AttemptAwareWebhookTransport attemptAware) {
             attemptAware.sendPerAttempt(destination.getUrl(), messageId, headersSupplier, body);
+            outcome = TransportOutcome.accepted();
         } else {
             transport.send(destination.getUrl(), headersSupplier.get(), body);
+            outcome = TransportOutcome.accepted();
+        }
+
+        WebhookDeliveryResult result = new WebhookDeliveryResult(
+                messageId,
+                type,
+                destinationName,
+                destination.getUrl(),
+                eventTimestamp,
+                outcome.attempts(),
+                outcome.statusCode());
+        notifySuccess(result);
+        return result;
+    }
+
+    private void notifySuccess(WebhookDeliveryResult result) {
+        try {
+            deliveryListener.onDeliverySucceeded(result);
+        } catch (RuntimeException listenerError) {
+            log.warn(
+                    "WebhookDeliveryListener threw while handling successful delivery to {} "
+                            + "(the delivery succeeded and its result is still returned to the caller)",
+                    result.url(),
+                    listenerError);
         }
     }
 

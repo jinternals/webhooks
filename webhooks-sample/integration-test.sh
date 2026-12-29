@@ -84,14 +84,23 @@ fi
 sleep 2
 
 echo "== Asserting the consumer handled both =="
-# 1) The handler log line proves dispatch reached the @WebhookHandler for both v1 and v2a.
-#    Capture logs into a variable rather than piping directly to `grep -q` (under `set -o pipefail`,
+# 1) The handler log line proves dispatch reached the @WebhookHandler for both v1 and v2a, and the
+#    producer's WebhookDeliveryResult receipt (messageId, status=204, attempts=1) correlates with the
+#    exact webhook.id received by the consumer.
+#    Capture logs into variables rather than piping directly to `grep -q` (under `set -o pipefail`,
 #    an early match causes SIGPIPE/141 on `docker compose logs` and fails the assertion).
 CONSUMER_LOGS=$($COMPOSE logs consumer 2>&1)
+PRODUCER_LOGS=$($COMPOSE logs producer 2>&1)
 if grep -q "contact.created id=c-int-1" <<< "$CONSUMER_LOGS"; then
   check "consumer dispatched v1 contact.created to its handler (log line)" 0
 else
   check "consumer dispatched v1 contact.created to its handler (log line)" 1
+fi
+V1_MSG_ID=$(grep -Eo 'published contact\.created \(v1\) for id=c-int-1 messageId=msg_[^ ]+ status=204 attempts=1' <<< "$PRODUCER_LOGS" | sed -E 's/.*messageId=(msg_[^ ]+).*/\1/' | head -n 1 || true)
+if [ -n "$V1_MSG_ID" ] && grep -Fq "webhook.id=$V1_MSG_ID" <<< "$CONSUMER_LOGS"; then
+  check "producer WebhookDeliveryResult (messageId=$V1_MSG_ID, status=204, attempts=1) matched consumer webhook.id" 0
+else
+  check "producer WebhookDeliveryResult (status=204, attempts=1) matched consumer webhook.id" 1
 fi
 if grep -q "contact.created id=c-int-v2a" <<< "$CONSUMER_LOGS"; then
   check "consumer dispatched v2a contact.created to its handler (log line)" 0

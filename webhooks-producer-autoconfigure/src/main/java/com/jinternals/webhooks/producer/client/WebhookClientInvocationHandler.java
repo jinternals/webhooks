@@ -14,12 +14,13 @@ import org.jspecify.annotations.Nullable;
  * method is expected to take a single {@code @WebhookType}-annotated event argument; invoking it publishes that
  * event to the client's configured destination via {@link WebhookPublisher}.
  *
- * <p>Each client method's signature (exactly one {@code @WebhookType} event parameter, {@code void} return) is
- * validated eagerly at startup by {@code WebhookClientRegistrar}, so this handler can publish directly
- * without re-checking. {@code Object} methods ({@code equals}/{@code hashCode}/{@code toString}) are
- * handled locally so the proxy behaves sensibly as a bean, and {@code default} interface methods run their
- * own body (via cached {@link MethodHandle}s from {@link MethodHandles#privateLookupIn}) instead of being
- * mis-published.
+ * <p>Each client method's signature (exactly one {@code @WebhookType} event parameter, {@code void} or
+ * {@link com.jinternals.webhooks.producer.transport.WebhookDeliveryResult} return) is validated eagerly at
+ * startup by {@code WebhookClientRegistrar},
+ * so this handler can publish directly without re-checking. {@code Object} methods
+ * ({@code equals}/{@code hashCode}/{@code toString}) are handled locally so the proxy behaves sensibly as a
+ * bean, and {@code default} interface methods run their own body (via cached {@link MethodHandle}s from
+ * {@link MethodHandles#privateLookupIn}) instead of being mis-published.
  */
 public class WebhookClientInvocationHandler implements InvocationHandler {
 
@@ -46,9 +47,14 @@ public class WebhookClientInvocationHandler implements InvocationHandler {
                     .bindTo(proxy)
                     .invokeWithArguments(args);
         }
-        // Signature (one @WebhookType event arg, void return) was validated at startup by WebhookClientRegistrar.
-        publisher.publish(destination, Objects.requireNonNull(args)[0]);
-        return null;
+        // Signature (one @WebhookType event arg, void or WebhookDeliveryResult return) was validated at startup
+        // by WebhookClientRegistrar.
+        Object event = Objects.requireNonNull(args)[0];
+        if (method.getReturnType() == void.class) {
+            publisher.publish(destination, event);
+            return null;
+        }
+        return publisher.publishWithResult(destination, event);
     }
 
     static MethodHandle unreflectDefault(Method method) {

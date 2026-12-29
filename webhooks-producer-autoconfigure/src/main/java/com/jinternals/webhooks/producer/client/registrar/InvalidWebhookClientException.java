@@ -6,9 +6,9 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * Thrown at startup when a {@code @WebhookClient} interface declares a method that does not match the
- * required shape: exactly one {@code @WebhookType}-annotated event parameter and a {@code void} return (see
- * SPEC.md §19). A publish is fire-and-forget — its outcome is signalled by a thrown exception, not a
- * return value — so there is nothing meaningful for a client method to return.
+ * required shape: exactly one {@code @WebhookType}-annotated event parameter and a {@code void} or
+ * {@link com.jinternals.webhooks.producer.transport.WebhookDeliveryResult} return (see SPEC.md §19). Failures
+ * are signalled by a thrown exception, not a return value.
  *
  * <p>Thrown in two shapes: for a malformed <em>method</em> (carrying the offending {@link Method}), and
  * for a malformed client <em>type</em> — a {@code @WebhookClient} that is not an interface, is missing the

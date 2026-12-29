@@ -497,4 +497,16 @@ class WebhookClientRegistrarTest {
         assertThat(WebhookClientRegistrar.validateClientMethods(RedeclaredObjectMethodsClient.class))
                 .isEqualTo(1);
     }
+
+    @WebhookClient(destination = "crm")
+    interface ResultReturningClient {
+        com.jinternals.webhooks.producer.transport.WebhookDeliveryResult contactCreated(
+                com.jinternals.webhooks.producer.fixtures.ContactCreated event);
+    }
+
+    @Test
+    void validationAcceptsWebhookDeliveryResultReturnType() {
+        assertThat(WebhookClientRegistrar.validateClientMethods(ResultReturningClient.class))
+                .isEqualTo(1);
+    }
 }

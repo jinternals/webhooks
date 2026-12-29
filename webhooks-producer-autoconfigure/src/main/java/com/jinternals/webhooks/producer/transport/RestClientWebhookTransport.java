@@ -29,7 +29,7 @@ import org.springframework.web.client.RestClientException;
  * delta-seconds and the HTTP-date forms) and attached to the exception, so a retry policy can honor the
  * server's requested delay (SPEC §20.6/A1).
  */
-public class RestClientWebhookTransport implements WebhookTransport {
+public class RestClientWebhookTransport implements OutcomeAwareWebhookTransport {
 
     private final RestClient restClient;
     private final DestinationUrlValidator urlValidator;
@@ -48,26 +48,32 @@ public class RestClientWebhookTransport implements WebhookTransport {
 
     @Override
     public void send(String url, Map<String, List<String>> headers, String body) {
+        sendWithOutcome(url, headers, body);
+    }
+
+    @Override
+    public TransportOutcome sendWithOutcome(String url, Map<String, List<String>> headers, String body) {
         if (url == null) {
             throw new WebhookDeliveryException("Webhook delivery to <null> failed: destination URL is null");
         }
         urlValidator.validate(url);
         try {
-            restClient
+            var response = restClient
                     .post()
                     .uri(parsedUris.computeIfAbsent(url, URI::create))
                     .contentType(MediaType.APPLICATION_JSON)
                     .headers(h -> headers.forEach(h::addAll))
                     .body(body)
                     .retrieve()
-                    .onStatus(status -> !status.is2xxSuccessful(), (request, response) -> {
-                        int status = response.getStatusCode().value();
+                    .onStatus(status -> !status.is2xxSuccessful(), (request, res) -> {
+                        int status = res.getStatusCode().value();
                         throw new WebhookDeliveryException(
                                 "Webhook delivery to " + SafeUrl.sanitize(url) + " failed with status " + status,
                                 status,
-                                parseRetryAfter(response.getHeaders(), clock));
+                                parseRetryAfter(res.getHeaders(), clock));
                     })
                     .toBodilessEntity();
+            return TransportOutcome.ofHttpStatus(response.getStatusCode().value());
         } catch (WebhookDeliveryException e) {
             throw e;
         } catch (RestClientException e) {

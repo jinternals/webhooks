@@ -33,7 +33,7 @@ import org.slf4j.LoggerFactory;
  * is rethrown — the dead-letter hook (SPEC §20). The callback is isolated: a listener that throws is logged
  * and cannot change the caller-visible outcome.
  */
-public class RetryingWebhookTransport implements AttemptAwareWebhookTransport {
+public class RetryingWebhookTransport implements AttemptAwareWebhookTransport, OutcomeAwareWebhookTransport {
 
     private static final Logger log = LoggerFactory.getLogger(RetryingWebhookTransport.class);
     private static final int TOO_MANY_REQUESTS = 429;
@@ -101,11 +101,27 @@ public class RetryingWebhookTransport implements AttemptAwareWebhookTransport {
 
     @Override
     public void send(String url, Map<String, List<String>> headers, String body) {
-        sendPerAttempt(url, () -> headers, body);
+        executeWithRetry(url, () -> headers, body);
+    }
+
+    @Override
+    public TransportOutcome sendWithOutcome(String url, Map<String, List<String>> headers, String body) {
+        return executeWithRetry(url, () -> headers, body);
     }
 
     @Override
     public void sendPerAttempt(String url, Supplier<Map<String, List<String>>> headersSupplier, String body) {
+        executeWithRetry(url, headersSupplier, body);
+    }
+
+    @Override
+    public TransportOutcome sendPerAttemptWithOutcome(
+            String url, String messageId, Supplier<Map<String, List<String>>> headersSupplier, String body) {
+        return executeWithRetry(url, headersSupplier, body);
+    }
+
+    private TransportOutcome executeWithRetry(
+            String url, Supplier<Map<String, List<String>>> headersSupplier, String body) {
         // Validate the destination once, before the loop: a disallowed URL is fatal, never retried.
         urlValidator.validate(url);
         // Bounded loop: every iteration either returns (success) or throws (fatal / attempts exhausted),
@@ -113,7 +129,15 @@ public class RetryingWebhookTransport implements AttemptAwareWebhookTransport {
         for (int attempt = 1; ; attempt++) {
             Map<String, List<String>> headers = headersSupplier.get();
             try {
-                delegate.send(url, headers, body);
+                Optional<Integer> statusCode = Optional.empty();
+                if (delegate instanceof OutcomeAwareWebhookTransport outcomeAware) {
+                    TransportOutcome reported = outcomeAware.sendWithOutcome(url, headers, body);
+                    if (reported != null) {
+                        statusCode = reported.statusCode();
+                    }
+                } else {
+                    delegate.send(url, headers, body);
+                }
                 if (attempt > 1) {
                     log.info(
                             "Webhook delivery to {} succeeded on attempt {}/{}",
@@ -121,7 +145,7 @@ public class RetryingWebhookTransport implements AttemptAwareWebhookTransport {
                             attempt,
                             maxAttempts);
                 }
-                return;
+                return new TransportOutcome(attempt, statusCode);
             } catch (WebhookDeliveryException e) {
                 if (attempt == maxAttempts || !isRetryable(e)) {
                     abandon(url, headers, body, attempt, e);

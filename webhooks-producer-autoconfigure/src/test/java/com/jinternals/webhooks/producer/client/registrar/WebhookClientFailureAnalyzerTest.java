@@ -29,9 +29,10 @@ class WebhookClientFailureAnalyzerTest {
                 .contains("must return void");
         assertThat(analysis.getAction())
                 .contains("exactly one @WebhookType-annotated event argument")
-                .contains("returns void")
+                .contains("returns void or WebhookDeliveryResult")
                 .contains("void publish(")
-                .contains("fire-and-forget");
+                .contains("WebhookDeliveryResult publish(")
+                .contains("WebhookDeliveryException");
         assertThat(analysis.getCause()).isSameAs(cause);
     }
 
@@ -48,7 +49,7 @@ class WebhookClientFailureAnalyzerTest {
         assertThat(analysis.getAction())
                 .contains("Make the @WebhookClient an interface annotated with")
                 .contains("non-blank destination")
-                .doesNotContain("fire-and-forget");
+                .doesNotContain("WebhookDeliveryResult");
         assertThat(analysis.getCause()).isSameAs(cause);
     }
 

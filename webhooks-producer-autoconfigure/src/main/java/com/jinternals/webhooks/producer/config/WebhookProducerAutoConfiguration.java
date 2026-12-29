@@ -108,9 +108,11 @@ public class WebhookProducerAutoConfiguration {
     }
 
     /**
-     * Dead-letter / failure hook (SPEC §20). Notified once when a delivery is abandoned (fatal {@code 4xx}
-     * or retries exhausted), before the exception is rethrown. <strong>No-op by default</strong> so the
-     * producer stays drop-in; publish a {@code @Bean WebhookDeliveryListener} to persist/alert on failures.
+     * Delivery lifecycle hook (SPEC §20). Notified via {@link WebhookDeliveryListener#onDeliveryFailed} once
+     * when a delivery is abandoned (fatal {@code 4xx} or retries exhausted), before the exception is rethrown,
+     * and via {@link WebhookDeliveryListener#onDeliverySucceeded} on successful delivery. <strong>No-op by
+     * default</strong> so the producer stays drop-in; publish a {@code @Bean WebhookDeliveryListener} to
+     * persist/alert on failures or observe successful deliveries.
      */
     @Bean
     @ConditionalOnMissingBean
@@ -199,6 +201,28 @@ public class WebhookProducerAutoConfiguration {
                 destinationSecretProvider.getIfAvailable(ConfigDestinationSecretProvider::new));
     }
 
+    /**
+     * Backwards-compatible 6-arg overload retained for direct {@code 1.0.0} callers; delegates to
+     * {@link #webhookPublisher(JsonMapper, WebhookSigner, WebhookTransport, ObjectProvider, WebhookProducerProperties, ObjectProvider, WebhookDeliveryListener)}
+     * with a {@link NoOpWebhookDeliveryListener}.
+     */
+    public WebhookPublisher webhookPublisher(
+            JsonMapper jsonMapper,
+            WebhookSigner signer,
+            WebhookTransport transport,
+            ObjectProvider<SecretProvider<Destination>> destinationSecretProvider,
+            WebhookProducerProperties properties,
+            ObjectProvider<Clock> clockProvider) {
+        return webhookPublisher(
+                jsonMapper,
+                signer,
+                transport,
+                destinationSecretProvider,
+                properties,
+                clockProvider,
+                new NoOpWebhookDeliveryListener());
+    }
+
     /** The engine behind every {@code @WebhookClient} proxy: build + sign + send (SPEC §19). */
     @Bean
     @ConditionalOnMissingBean
@@ -208,14 +232,16 @@ public class WebhookProducerAutoConfiguration {
             WebhookTransport transport,
             ObjectProvider<SecretProvider<Destination>> destinationSecretProvider,
             WebhookProducerProperties properties,
-            ObjectProvider<Clock> clockProvider) {
+            ObjectProvider<Clock> clockProvider,
+            WebhookDeliveryListener deliveryListener) {
         return new WebhookPublisher(
                 jsonMapper,
                 signer,
                 transport,
                 destinationSecretProvider.getIfAvailable(ConfigDestinationSecretProvider::new),
                 properties,
-                clockProvider.getIfAvailable(Clock::systemUTC));
+                clockProvider.getIfAvailable(Clock::systemUTC),
+                deliveryListener);
     }
 
     /**
@@ -233,8 +259,9 @@ public class WebhookProducerAutoConfiguration {
 
     /**
      * Enables {@link io.micrometer.observation.annotation.Observed @Observed} on the proxied
-     * {@link WebhookPublisher#publish} via the standard Micrometer {@link ObservedAspect}. Requires AOP on
-     * the classpath; {@link ConditionalOnClass} keeps this a soft dependency.
+     * {@link WebhookPublisher#publish} and {@link WebhookPublisher#publishWithResult} methods via the
+     * standard Micrometer {@link ObservedAspect}. Requires AOP on the classpath; {@link ConditionalOnClass}
+     * keeps this a soft dependency.
      */
     @Bean
     @ConditionalOnClass(name = {"org.aspectj.lang.ProceedingJoinPoint", "org.aspectj.weaver.Advice"})
